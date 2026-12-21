@@ -1,0 +1,15 @@
+node_modules
+dist
+backend
+.playwright-mcp
+.git
+.venv
+__pycache__
+*.db
+*.sqlite
+*.log
+*.png
+.env
+.env.*
+infra
+monitoring

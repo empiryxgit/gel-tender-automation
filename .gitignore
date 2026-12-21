@@ -1,0 +1,30 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Python Virtual Environments & Caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local Databases, Storage & Backups
+*.db
+*.sqlite
+*.sqlite3
+backend/.local_blob_storage/
+backend/.backups/
+
+# Secrets & Environment Files (NEVER commit live credentials)
+.env
+.env.*
+!.env.production.example
+backend/.env
+backend/.env.*
+
+# Logs & Playwright Artifacts
+*.log
+.playwright-mcp/
+p[0-9]_*.png

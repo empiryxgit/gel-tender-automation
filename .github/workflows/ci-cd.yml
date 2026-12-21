@@ -1,0 +1,190 @@
+name: GEL CI/CD Pipeline (Build, Test & Deploy to Azure Container Apps)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: gel-prod-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AZURE_RESOURCE_GROUP: rg-gel-compliance-prod
+  AZURE_LOCATION: centralindia
+  AZURE_OPENAI_LOCATION: eastus
+  ACR_NAME: acrprodgelrag01
+  BICEP_FILE: infra/azure/main.bicep
+
+jobs:
+  ci-test:
+    name: Build & Test (Frontend + FastAPI Backend)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install & Build Frontend (tsc + vite build)
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Backend Dependencies & Run Pytest Suite
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pytest -v
+
+  deploy-azure:
+    name: Build Images & Deploy Azure Container Apps
+    needs: ci-test
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC Federated Identity)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Ensure Resource Group & Base Azure Stack (Key Vault + ACR + AI)
+        env:
+          NEON_DB_URL: ${{ secrets.NEON_DATABASE_URL }}
+          ENTRA_APP_CLIENT_ID: ${{ secrets.AZURE_ENTRA_CLIENT_ID }}
+        run: |
+          az group create \
+            --name "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --location "${{ env.AZURE_LOCATION }}"
+
+          jq -n \
+            --arg dbUrl "$NEON_DB_URL" \
+            --arg entraClientId "$ENTRA_APP_CLIENT_ID" \
+            --arg openAiLoc "${{ env.AZURE_OPENAI_LOCATION }}" \
+            '{
+              "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+              "contentVersion": "1.0.0.0",
+              "parameters": {
+                "deployContainerApps": { "value": false },
+                "openAiLocation": { "value": $openAiLoc },
+                "databaseUrl": { "value": $dbUrl },
+                "entraClientId": { "value": $entraClientId }
+              }
+            }' > /tmp/bicep-bootstrap.json
+
+          az deployment group create \
+            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --name "gel-infra-${{ github.run_number }}" \
+            --template-file "${{ env.BICEP_FILE }}" \
+            --parameters @/tmp/bicep-bootstrap.json
+
+          rm -f /tmp/bicep-bootstrap.json
+
+      - name: Login to Azure Container Registry
+        run: |
+          az acr login --name "${{ env.ACR_NAME }}"
+
+      - name: Set Up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & Push Backend Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.backend
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-backend:${{ github.sha }}
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-backend:latest
+
+      - name: Build & Push Background Worker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.worker
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-worker:${{ github.sha }}
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-worker:latest
+
+      - name: Build & Push Frontend Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.frontend
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-frontend:${{ github.sha }}
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-frontend:latest
+
+      - name: Deploy / Update Azure Container Apps via Bicep
+        env:
+          NEON_DB_URL: ${{ secrets.NEON_DATABASE_URL }}
+          ENTRA_APP_CLIENT_ID: ${{ secrets.AZURE_ENTRA_CLIENT_ID }}
+        run: |
+          jq -n \
+            --arg dbUrl "$NEON_DB_URL" \
+            --arg entraClientId "$ENTRA_APP_CLIENT_ID" \
+            --arg openAiLoc "${{ env.AZURE_OPENAI_LOCATION }}" \
+            --arg imageTag "${{ github.sha }}" \
+            '{
+              "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+              "contentVersion": "1.0.0.0",
+              "parameters": {
+                "deployContainerApps": { "value": true },
+                "openAiLocation": { "value": $openAiLoc },
+                "imageTag": { "value": $imageTag },
+                "databaseUrl": { "value": $dbUrl },
+                "entraClientId": { "value": $entraClientId }
+              }
+            }' > /tmp/bicep-deploy.json
+
+          FRONTEND_FQDN=$(az deployment group create \
+            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --name "gel-apps-${{ github.run_number }}" \
+            --template-file "${{ env.BICEP_FILE }}" \
+            --parameters @/tmp/bicep-deploy.json \
+            --query "properties.outputs.frontendFqdn.value" -o tsv)
+
+          rm -f /tmp/bicep-deploy.json
+          echo "FRONTEND_FQDN=$FRONTEND_FQDN" >> "$GITHUB_ENV"
+
+      - name: Post-Deploy Live Health Verification
+        run: |
+          echo "Deployed URL: https://${{ env.FRONTEND_FQDN }}"
+          for i in $(seq 1 12); do
+            if curl -fsS "https://${{ env.FRONTEND_FQDN }}/healthz" && curl -fsS "https://${{ env.FRONTEND_FQDN }}/api/v1/health/ready"; then
+              echo "Health verification passed."
+              exit 0
+            fi
+            echo "Waiting for Container Apps warmup ($i/12)..."
+            sleep 10
+          done
+          echo "Health check failed after retries."
+          exit 1

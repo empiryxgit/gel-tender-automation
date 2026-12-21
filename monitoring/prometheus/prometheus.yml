@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    environment: "gel-production"
+    application: "tender-compliance-assistant"
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: "gel-fastapi-backend"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["backend:8000"]
+        labels:
+          service: "gel-backend"
+
+  - job_name: "gel-document-worker"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:8001"]
+        labels:
+          service: "gel-worker"
+
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]

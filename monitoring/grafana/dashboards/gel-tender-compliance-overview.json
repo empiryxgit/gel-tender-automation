@@ -1,0 +1,142 @@
+{
+  "id": null,
+  "uid": "gel-compliance-ops-v1",
+  "title": "Gujarat Energy — Tender Compliance Assistant Operations & AI Observability",
+  "tags": ["gujarat-energy", "fastapi", "rag", "production"],
+  "timezone": "Asia/Kolkata",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Container Health (Backend & Worker)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "gel_container_health_status", "legendFormat": "{{service}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "PostgreSQL Readiness & Active Pool Connections",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        { "expr": "gel_db_health_up", "legendFormat": "DB Up" },
+        { "expr": "gel_db_pool_connections_active", "legendFormat": "Active Connections" },
+        { "expr": "gel_db_pool_size", "legendFormat": "Pool Capacity" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Process CPU % & System Memory %",
+      "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "gel_process_cpu_percent", "legendFormat": "Process CPU %" },
+        { "expr": "gel_system_memory_percent", "legendFormat": "System Mem %" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Process RSS Memory (MB)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        { "expr": "gel_process_memory_rss_bytes / 1048576", "legendFormat": "RSS MB" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "API Request Throughput (req/s) by Route",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "sum(rate(gel_http_requests_total[1m])) by (path)", "legendFormat": "{{path}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "API Response Latency (P50 / P95 Seconds)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 4 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(gel_http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(gel_http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "P95"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "API Error Rate (4xx & 5xx req/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 4 },
+      "targets": [
+        { "expr": "sum(rate(gel_http_errors_total[5m])) by (status_class)", "legendFormat": "{{status_class}}" }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Background Extraction Jobs & Document Failures",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 11 },
+      "targets": [
+        { "expr": "sum(gel_background_jobs_total) by (owner_type, status)", "legendFormat": "{{owner_type}}-{{status}}" },
+        { "expr": "gel_background_jobs_in_progress", "legendFormat": "In Progress" },
+        { "expr": "sum(gel_document_processing_failures_total) by (reason)", "legendFormat": "Failure: {{reason}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Urja Samvaad RAG Latency (Retrieval vs End-to-End P95)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 11 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(gel_rag_retrieval_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Retrieval P95 (s)"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(gel_rag_total_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Total RAG P95 (s)"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "LLM Token Consumption & Azure OpenAI Errors",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "gel-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 11 },
+      "targets": [
+        { "expr": "sum(gel_llm_tokens_total) by (token_type)", "legendFormat": "Tokens ({{token_type}})" },
+        { "expr": "sum(gel_llm_errors_total) by (error_type)", "legendFormat": "LLM Error ({{error_type}})" }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Centralized JSON Application Logs (Loki)",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "gel-loki" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 18 },
+      "targets": [
+        { "expr": "{container=~\"gel-.*\"} | json" }
+      ]
+    }
+  ]
+}

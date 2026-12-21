@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: GEL Operations Dashboards
+    orgId: 1
+    folder: Gujarat Energy Limited
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,74 @@
+groups:
+  - name: gel_tender_compliance_critical_alerts
+    rules:
+      - alert: GELBackendServiceDown
+        expr: up{job="gel-fastapi-backend"} == 0 or gel_container_health_status{service="backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GEL FastAPI backend container is unhealthy or down"
+          description: "FastAPI backend target or readiness probe failed for more than 1 minute."
+
+      - alert: GELDatabaseDownOrPoolExhausted
+        expr: gel_db_health_up == 0 or (gel_db_pool_connections_active / clamp_min(gel_db_pool_size, 1)) > 0.85
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GEL PostgreSQL connectivity failure or pool exhaustion (>85%)"
+          description: "Database readiness probe failed or active connection pool exceeded 85% utilization."
+
+      - alert: GELHighApi5xxErrorRate
+        expr: |
+          (
+            sum(rate(gel_http_errors_total{status_class="5xx"}[5m]))
+            /
+            clamp_min(sum(rate(gel_http_requests_total[5m])), 0.01)
+          ) > 0.02
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GEL API 5xx error rate exceeded 2%"
+          description: "HTTP 5xx server error ratio exceeded 2% over the past 5 minutes."
+
+      - alert: GELHighApiLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum(rate(gel_http_request_duration_seconds_bucket[5m])) by (le)) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GEL API P95 response time exceeded 2.0 seconds"
+          description: "95th percentile HTTP API latency is above 2 seconds for 5 minutes."
+
+      - alert: GELHighCpuOrMemoryUtilization
+        expr: gel_process_cpu_percent > 85 or gel_system_memory_percent > 85
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GEL container CPU or Memory utilization exceeded 85%"
+          description: "Process CPU or host memory exceeded 85% threshold for 3 minutes."
+
+      - alert: GELDocumentProcessingFailures
+        expr: increase(gel_document_processing_failures_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GEL document processing / extraction failure detected"
+          description: "One or more tender or Knowledge Base documents failed background extraction."
+
+      - alert: GELRagHighLatencyOrLlmErrors
+        expr: |
+          increase(gel_llm_errors_total[5m]) > 0
+          or
+          histogram_quantile(0.95, sum(rate(gel_rag_total_duration_seconds_bucket[5m])) by (le)) > 5.0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Urja Samvaad Azure OpenAI error or RAG latency > 5s"
+          description: "LLM call failed or RAG P95 latency exceeded 5 seconds."
