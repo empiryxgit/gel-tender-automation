@@ -64,6 +64,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - name: Validate Required Deployment Secrets
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          for var in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID NEON_DATABASE_URL; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required GitHub Actions Secret: $var. Configure it in Repository Settings -> Secrets and variables -> Actions."
+              exit 1
+            fi
+          done
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
