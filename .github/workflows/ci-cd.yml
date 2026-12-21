@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - gel-tender-automation
   pull_request:
     branches:
       - main
+      - gel-tender-automation
   workflow_dispatch:
 
 permissions:
@@ -60,7 +62,7 @@ jobs:
   deploy-azure:
     name: Build Images & Deploy Azure Container Apps
     needs: ci-test
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/gel-tender-automation')) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -93,9 +95,10 @@ jobs:
           NEON_DB_URL: ${{ secrets.NEON_DATABASE_URL }}
           ENTRA_APP_CLIENT_ID: ${{ secrets.AZURE_ENTRA_CLIENT_ID }}
         run: |
-          az group create \
-            --name "${{ env.AZURE_RESOURCE_GROUP }}" \
-            --location "${{ env.AZURE_LOCATION }}"
+          az group show --name "${{ env.AZURE_RESOURCE_GROUP }}" >/dev/null 2>&1 || \
+            az group create \
+              --name "${{ env.AZURE_RESOURCE_GROUP }}" \
+              --location "${{ env.AZURE_LOCATION }}"
 
           jq -n \
             --arg dbUrl "$NEON_DB_URL" \
