@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.core.logging_config import logger
 from app.database import Base, SessionLocal, engine, ensure_pgvector_extension, get_db
 from app.models import AuditLogModel, DepartmentModel, RoleModel, UserModel
-from app.routers import analysis, bidders, knowledge, rag, tenders, workflow
+from app.routers import analysis, bidders, knowledge, policy_applicability, rag, tenders, workflow
 from app.schemas import IntegrationStatusResponse
 from app.seed import seed_database
 from app.services.metrics import (
@@ -92,6 +92,7 @@ async def prometheus_and_structured_logging_middleware(request: Request, call_ne
 
 
 app.include_router(tenders.router)
+app.include_router(policy_applicability.router)
 app.include_router(knowledge.router)
 app.include_router(rag.router)
 app.include_router(analysis.router)

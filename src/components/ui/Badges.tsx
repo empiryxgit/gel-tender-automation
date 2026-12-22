@@ -1,6 +1,5 @@
 import React from 'react';
-import { Cloud, Database, FileSearch, Server, X } from 'lucide-react';
-import { IntegrationStatus } from '../../types';
+import { X } from 'lucide-react';
 
 export const GelLogo: React.FC<{ height?: number; showTagline?: boolean }> = ({
   height = 42,
@@ -63,7 +62,7 @@ export function getSeverityTone(severity: string): BadgeTone {
 
 export function getStatusTone(status: string): BadgeTone {
   if (
-    ['Pass', 'Approved', 'Verified', 'Complete', 'Completed', 'Accepted', 'Closed', 'Verified Pass', 'Applicable'].includes(status)
+    ['Pass', 'Approved', 'Active', 'Verified', 'Complete', 'Completed', 'Accepted', 'Closed', 'Verified Pass', 'Applicable', 'Resolved - Policy Enforced', 'Resolved - Authorized Exception'].includes(status)
   ) {
     return 'green';
   }
@@ -97,12 +96,20 @@ export function getStatusTone(status: string): BadgeTone {
       'Clarification Awaited',
       'Draft',
       'Pending',
+      'Submitted for Review',
+      'Requires Confirmation',
+      'Requires Review',
+      'Exception Flagged',
+      'Extracted (Pending Verify)',
     ].includes(status)
   ) {
     return 'orange';
   }
-  if (['Analyzing', 'Processing', 'Uploaded', 'In Progress', 'Completed (Simulated AI)', 'Exemption Claimed', 'Accepted Exemption'].includes(status)) {
+  if (['Analyzing', 'Processing', 'Uploaded', 'In Progress', 'Completed (Simulated AI)', 'Exemption Claimed', 'Accepted Exemption', 'Assigned'].includes(status)) {
     return 'blue';
+  }
+  if (['Superseded', 'Overridden / Superseded', 'Expired', 'Archived', 'Retired', 'Not Applicable'].includes(status)) {
+    return 'neutral';
   }
   return 'neutral';
 }
@@ -204,78 +211,6 @@ export const Modal: React.FC<{
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-footer">{footer}</div>}
       </div>
-    </div>
-  );
-};
-
-export const IntegrationStatusBanner: React.FC<{
-  backendOnline: boolean;
-  status: IntegrationStatus | null;
-}> = ({ backendOnline, status }) => {
-  if (!backendOnline || !status) {
-    return (
-      <div
-        style={{
-          padding: '9px 14px',
-          borderRadius: 8,
-          background: 'var(--gel-orange-light)',
-          border: '1px solid #F3D1AE',
-          color: 'var(--gel-orange-dark)',
-          fontSize: 12.5,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 8,
-        }}
-      >
-        <span>
-          <strong>Backend Offline (Frontend Fallback Active):</strong> Start FastAPI server on port 8000 (`uvicorn app.main:app`) for live PostgreSQL persistence, Blob storage &amp; extraction worker.
-        </span>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      style={{
-        padding: '9px 14px',
-        borderRadius: 8,
-        background: '#F4F8FB',
-        border: '1px solid #D0E1EE',
-        fontSize: 12,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: 10,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, color: 'var(--gel-blue-dark)' }}>
-          <Server size={14} /> FastAPI Connected
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <Database size={13} color={status.database_mode === 'postgresql' ? 'var(--gel-green)' : 'var(--gel-orange)'} />
-          DB: <strong>{status.database_mode === 'postgresql' ? 'Neon PostgreSQL' : 'SQLite Fallback (Mock DB Mode)'}</strong>
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <Cloud size={13} color={status.azure_blob_configured ? 'var(--gel-green)' : 'var(--gel-orange)'} />
-          Storage: <strong>{status.azure_blob_configured ? 'Azure Blob Storage' : 'Mock Local Disk Fallback'}</strong>
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <FileSearch size={13} color={status.azure_doc_intel_configured ? 'var(--gel-green)' : 'var(--gel-orange)'} />
-          Extraction:{' '}
-          <strong>
-            {status.azure_doc_intel_configured
-              ? 'Azure AI Document Intelligence'
-              : 'Explicit Integration Mock / Local Parser (Scanned OCR Requires Azure DI)'}
-          </strong>
-        </span>
-      </div>
-      <ToneBadge tone={status.azure_doc_intel_configured && status.azure_blob_configured ? 'green' : 'orange'}>
-        {status.azure_doc_intel_configured ? 'Live Azure Services' : 'Explicit Mock Fallbacks Active'}
-      </ToneBadge>
     </div>
   );
 };

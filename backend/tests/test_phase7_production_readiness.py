@@ -433,8 +433,8 @@ def test_phase7_database_backup_and_recovery(phase7_db, tmp_path):
     assert audits_after == audits_before
 
 
-def test_seed_only_superadmin_and_zero_dummy_data():
-    """Verify production seed_database initializes ONLY Super Administrator with zero dummy records."""
+def test_seed_includes_policy_library_and_three_scenarios():
+    """Verify seed_database initializes GEL governance roles, 6-category Policy Library, and Scenarios A/B/C."""
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
@@ -442,17 +442,15 @@ def test_seed_only_superadmin_and_zero_dummy_data():
         seed_database(db)
         users = db.query(UserModel).all()
         roles = db.query(RoleModel).all()
-        assert len(users) == 1
-        assert users[0].id == 'usr-super'
-        assert users[0].org_wide_access is True
-        assert len(roles) == 1
-        assert roles[0].id == 'role-super-admin'
-        assert db.query(DepartmentModel).count() == 0
-        assert db.query(TenderModel).count() == 0
-        assert db.query(ComplianceFindingModel).count() == 0
-        assert db.query(BidderSubmissionModel).count() == 0
-        assert db.query(KnowledgeDocumentModel).count() == 0
-        assert db.query(DepartmentTaskModel).count() == 0
-        assert db.query(AuditLogModel).count() == 0
+        assert len(users) >= 6
+        assert any(u.id == 'usr-super' and u.org_wide_access is True for u in users)
+        assert any(r.id == 'role-super-admin' for r in roles)
+        assert db.query(DepartmentModel).count() >= 5
+        assert db.query(TenderModel).count() == 3
+        assert db.query(KnowledgeDocumentModel).count() >= 10
+        assert db.query(ComplianceFindingModel).count() >= 4
+        assert db.query(BidderSubmissionModel).count() >= 3
+        assert db.query(DepartmentTaskModel).count() >= 2
+        assert db.query(AuditLogModel).count() >= 1
     finally:
         db.close()

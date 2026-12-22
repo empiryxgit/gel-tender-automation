@@ -27,7 +27,7 @@ import {
 import { useAppState } from '../../../context/AppStateContext';
 import { downloadBackendDocument, fetchKnowledgeExtractionApi } from '../../../services/apiClient';
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
-import { ApplicabilityState, DocumentExtractionResult, KnowledgeDocument, KnowledgeVersionEntry } from '../../../types';
+import { ApplicabilityState, DocumentExtractionResult, KnowledgeDocument, KnowledgeVersionEntry, PolicyApplicabilityRule } from '../../../types';
 import { Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
 import {
   EditKnowledgeMetadataModal,
@@ -47,25 +47,30 @@ const VALID_TABS: { id: KbWorkspaceTab; label: string }[] = [
 ];
 
 const LIFECYCLE_STAGES = [
-  { id: 'Uploaded', label: 'Uploaded' },
-  { id: 'Processing', label: 'Processing' },
-  { id: 'Under Review', label: 'Under Review' },
+  { id: 'Draft', label: 'Draft' },
+  { id: 'Submitted', label: 'Submitted for Review' },
   { id: 'Approved', label: 'Approved' },
-  { id: 'Terminal', label: 'Active / Retired' },
+  { id: 'Active', label: 'Active' },
+  { id: 'Terminal', label: 'Superseded / Expired / Archived' },
 ] as const;
 
 function getLifecycleStageIndex(status: KnowledgeDocument['approvalStatus']): number {
   switch (status) {
-    case 'Uploaded':
     case 'Draft':
-      return 0;
+    case 'Uploaded':
     case 'Processing':
-      return 1;
+      return 0;
+    case 'Submitted for Review':
     case 'Under Review':
     case 'Clarification Requested':
-      return 2;
+      return 1;
     case 'Approved':
-      return 4; // Approved & Active
+      return 2;
+    case 'Active':
+      return 3;
+    case 'Superseded':
+    case 'Expired':
+    case 'Archived':
     case 'Retired':
     case 'Rejected':
       return 4;
@@ -111,7 +116,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
   // Modals
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
-  const [reviewModalDecision, setReviewModalDecision] = useState<'Approved' | 'Rejected' | 'Clarification Requested' | null>(null);
+  const [reviewModalDecision, setReviewModalDecision] = useState<'Approved' | 'Active' | 'Rejected' | 'Clarification Requested' | 'Superseded' | 'Expired' | 'Archived' | null>(null);
   const [retireModalOpen, setRetireModalOpen] = useState(false);
 
   // Preview state + real backend extraction payload
@@ -154,6 +159,10 @@ export const KnowledgeDocumentWorkspace: React.FC<{
   const [appRelated, setAppRelated] = useState('');
   const [appSuperseded, setAppSuperseded] = useState('');
   const [appStatus, setAppStatus] = useState<ApplicabilityState>('Applicable');
+  const [appMinVal, setAppMinVal] = useState('');
+  const [appMaxVal, setAppMaxVal] = useState('');
+  const [appSupersedes, setAppSupersedes] = useState('');
+  const [appRules, setAppRules] = useState<PolicyApplicabilityRule[]>([]);
 
   // Version inspect & compare
   const [inspectedVersion, setInspectedVersion] = useState<KnowledgeVersionEntry | null>(null);
@@ -184,6 +193,10 @@ export const KnowledgeDocumentWorkspace: React.FC<{
       setAppRelated(doc.applicability.relatedRules.join(', '));
       setAppSuperseded(doc.applicability.supersededRules.join(', '));
       setAppStatus(doc.applicability.applicabilityStatus);
+      setAppMinVal(doc.minValueCr != null ? String(doc.minValueCr) : doc.applicability.minValueCr != null ? String(doc.applicability.minValueCr) : '');
+      setAppMaxVal(doc.maxValueCr != null ? String(doc.maxValueCr) : doc.applicability.maxValueCr != null ? String(doc.applicability.maxValueCr) : '');
+      setAppSupersedes(doc.supersedesPolicyRef ?? doc.applicability.supersedesPolicyRef ?? '');
+      setAppRules(doc.applicability.applicabilityRules ?? []);
       if (doc.versions.length >= 2) {
         setCompareLeftVer(doc.versions[1].version);
         setCompareRightVer(doc.versions[0].version);
@@ -222,7 +235,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
     );
   }
 
-  const activeApprovedVersion = doc.versions.find((v) => v.approvalStatus === 'Approved');
+  const activeApprovedVersion = doc.versions.find((v) => v.approvalStatus === 'Approved' || v.approvalStatus === 'Active');
   const stageIdx = getLifecycleStageIndex(doc.approvalStatus);
   const canSubmitForApproval =
     canEdit && ['Uploaded', 'Draft', 'Clarification Requested', 'Rejected'].includes(doc.approvalStatus);
@@ -259,6 +272,10 @@ export const KnowledgeDocumentWorkspace: React.FC<{
         .map((s) => s.trim())
         .filter(Boolean),
       procurementMethod: appMethod.trim(),
+      minValueCr: appMinVal.trim() ? Number(appMinVal) : null,
+      maxValueCr: appMaxVal.trim() ? Number(appMaxVal) : null,
+      supersedesPolicyRef: appSupersedes.trim(),
+      applicabilityRules: appRules.filter((r) => r.value.trim() !== ''),
       effectiveDate: appEffective,
       applicableConditions: appConditions.trim(),
       exemptionsOrExclusions: appExemptions.trim(),
@@ -618,10 +635,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
             }}
           >
             <div style={{ fontSize: 12.5, color: 'var(--gel-blue-dark)', fontWeight: 600 }}>
-              Document Preview ({doc.fileFormat}: {doc.fileName}) ·{' '}
-              {kbExtraction
-                ? `${kbExtraction.extractionMode === 'azure_document_intelligence' ? 'Azure AI Document Intelligence' : 'Explicit Integration Mock / Fallback Parser (Scanned OCR requires Azure DI)'}`
-                : 'Stage 1 Offline Preview'}
+              Document Preview ({doc.fileFormat}: {doc.fileName})
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
@@ -909,6 +923,96 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                   <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Effective Date</label>
                   <input className="input" value={appEffective} onChange={(e) => setAppEffective(e.target.value)} />
                 </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Minimum Value (INR Cr)</label>
+                  <input className="input" type="number" step="0.1" placeholder="Optional" value={appMinVal} onChange={(e) => setAppMinVal(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Maximum Value (INR Cr)</label>
+                  <input className="input" type="number" step="0.1" placeholder="Optional" value={appMaxVal} onChange={(e) => setAppMaxVal(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Supersedes Previous Policy Ref</label>
+                  <input className="input" placeholder="Optional" value={appSupersedes} onChange={(e) => setAppSupersedes(e.target.value)} />
+                </div>
+              </div>
+
+              <div style={{ padding: 12, borderRadius: 8, background: 'var(--bg-subtle)', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 700 }}>Structured Applicability Condition Rules ({appRules.length})</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setAppRules((prev) => [
+                        ...prev,
+                        { id: `rule-${Date.now()}`, field: 'procurementCategory', operator: 'equals', value: '', label: 'Custom Condition' },
+                      ])
+                    }
+                  >
+                    + Add Condition Rule
+                  </button>
+                </div>
+                {appRules.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>No explicit extra conditions configured.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {appRules.map((rule, idx) => (
+                      <div key={rule.id} style={{ display: 'grid', gridTemplateColumns: '1fr 120px 1fr auto', gap: 8 }}>
+                        <select
+                          className="select"
+                          value={rule.field}
+                          onChange={(e) =>
+                            setAppRules((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, field: e.target.value as PolicyApplicabilityRule['field'] } : r)),
+                            )
+                          }
+                        >
+                          <option value="procurementCategory">Procurement Category</option>
+                          <option value="procurementMethod">Procurement Method</option>
+                          <option value="department">Department</option>
+                          <option value="estimatedValueCr">Estimated Value (Cr)</option>
+                          <option value="jurisdiction">Jurisdiction</option>
+                          <option value="specialCondition">Special Condition</option>
+                        </select>
+                        <select
+                          className="select"
+                          value={rule.operator}
+                          onChange={(e) =>
+                            setAppRules((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, operator: e.target.value as PolicyApplicabilityRule['operator'] } : r)),
+                            )
+                          }
+                        >
+                          <option value="equals">equals</option>
+                          <option value="in">in list</option>
+                          <option value="gte">&gt;=</option>
+                          <option value="lte">&lt;=</option>
+                          <option value="contains">contains</option>
+                        </select>
+                        <input
+                          className="input"
+                          placeholder="Value (e.g. Civil Works or 5.0)"
+                          value={rule.value}
+                          onChange={(e) =>
+                            setAppRules((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, value: e.target.value, label: `${r.field} ${r.operator} ${e.target.value}` } : r,
+                              ),
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setAppRules((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -950,7 +1054,17 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                 { label: 'Procurement Category', value: doc.procurementCategories.join(', ') },
                 { label: 'Procurement Method', value: doc.applicability.procurementMethod },
                 { label: 'Effective Date', value: doc.effectiveDate },
+                { label: 'Value Threshold (INR Cr)', value: `${doc.minValueCr != null ? `Min ${doc.minValueCr} Cr` : 'No Min'} / ${doc.maxValueCr != null ? `Max ${doc.maxValueCr} Cr` : 'No Cap'}` },
+                { label: 'Supersedes Policy Ref', value: doc.supersedesPolicyRef || doc.applicability.supersedesPolicyRef || 'None' },
                 { label: 'Applicability Status', value: doc.applicability.applicabilityStatus },
+                {
+                  label: 'Configured Condition Rules',
+                  value:
+                    (doc.applicability.applicabilityRules ?? []).length > 0
+                      ? (doc.applicability.applicabilityRules ?? []).map((r) => r.label).join(' • ')
+                      : 'Evaluated via category, department, method & effective dates',
+                  full: true,
+                },
                 { label: 'Applicable Conditions', value: doc.applicability.applicableConditions, full: true },
                 { label: 'Exemptions or Exclusions', value: doc.applicability.exemptionsOrExclusions, full: true },
                 {

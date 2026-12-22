@@ -358,8 +358,17 @@ export const ComplianceAnalysis: React.FC = () => {
               </div>
               <h1 style={{ fontSize: 20, fontWeight: 700 }}>{workspaceTender.title}</h1>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-                Officer: <strong>{workspaceTender.assignedOfficer}</strong> · Last Analysis / Update: {workspaceTender.lastUpdated} · {workspaceTender.documents.length} Document(s)
+                Officer: <strong>{workspaceTender.assignedOfficer}</strong> · Last Analysis / Update: {workspaceTender.lastUpdated} · {workspaceTender.documents.length} Document(s) ·{' '}
+                <strong>{(workspaceTender.policyMappings ?? []).filter((m) => m.applicabilityStatus === 'Applicable').length} Applicable policy(ies)</strong>
+                {(workspaceTender.policyMappings ?? []).some((m) => m.applicabilityStatus === 'Not Applicable') && (
+                  <span> · {(workspaceTender.policyMappings ?? []).filter((m) => m.applicabilityStatus === 'Not Applicable').length} excluded</span>
+                )}
               </div>
+              {workspaceTender.analysisNeedsRevalidation && (
+                <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: 'var(--gel-orange-light)', color: 'var(--gel-orange-dark)', fontSize: 12, fontWeight: 600 }}>
+                  Policy applicability or classification changed after this analysis — re-run to revalidate.
+                </div>
+              )}
               {latestWsRun?.summary && (
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 6 }}>
                   <strong>Latest Summary:</strong> {latestWsRun.summary}
@@ -510,7 +519,7 @@ export const ComplianceAnalysis: React.FC = () => {
                       </td>
                       <td style={{ fontSize: 12, maxWidth: 220 }}>
                         <div className="mono" style={{ color: 'var(--gel-blue-dark)', fontWeight: 600 }}>
-                          {f.applicableRuleRef || 'Internal Consistency Check'}
+                          {f.applicableRuleRef || 'Internal Consistency Check'} {f.applicablePolicyVersion ? `(${f.applicablePolicyVersion})` : ''}
                         </div>
                         <div style={{ color: 'var(--text-muted)' }}>AI Confidence: {f.confidenceScore}%</div>
                       </td>

@@ -26,15 +26,14 @@ import { useAppState } from '../../../context/AppStateContext';
 import { downloadBackendDocument } from '../../../services/apiClient';
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
 import { KnowledgeDocument } from '../../../types';
-import { IntegrationStatusBanner, KpiCard, ToneBadge, getStatusTone } from '../../ui/Badges';
+import { KpiCard, ToneBadge, getStatusTone } from '../../ui/Badges';
 import {
   KB_CATEGORY_TABS,
-  KB_DOC_TYPES,
+  POLICY_CATEGORIES,
   getExpiryBucket,
   getVersionStatusBucket,
-  isPendingApprovalDoc,
-  isReviewOrExpiringDoc,
   matchesKbCategory,
+  resolveDocPolicyCategory,
 } from './knowledgeHelpers';
 import {
   EditKnowledgeMetadataModal,
@@ -49,10 +48,10 @@ const PAGE_SIZE = 5;
 export const KnowledgeLibraryPage: React.FC = () => {
   const {
     scopedKnowledgeBase,
+    policyDashboardStats,
     accessibleDepartments,
     effectiveUser,
     backendOnline,
-    integrationStatus,
     kbListFilters,
     setKbListFilters,
     navigateToRoute,
@@ -77,7 +76,7 @@ export const KnowledgeLibraryPage: React.FC = () => {
   const [editingDoc, setEditingDoc] = useState<KnowledgeDocument | null>(null);
   const [reviewingState, setReviewingState] = useState<{
     doc: KnowledgeDocument;
-    decision: 'Approved' | 'Rejected' | 'Clarification Requested';
+    decision: 'Approved' | 'Active' | 'Rejected' | 'Clarification Requested';
   } | null>(null);
   const [retireDoc, setRetireDoc] = useState<KnowledgeDocument | null>(null);
 
@@ -89,14 +88,6 @@ export const KnowledgeLibraryPage: React.FC = () => {
     return () => window.removeEventListener('click', handler);
   }, [openMenuDocId]);
 
-  const summary = useMemo(() => {
-    const total = scopedKnowledgeBase.length;
-    const approved = scopedKnowledgeBase.filter((d) => d.approvalStatus === 'Approved').length;
-    const pending = scopedKnowledgeBase.filter(isPendingApprovalDoc).length;
-    const reviewOrExpiring = scopedKnowledgeBase.filter(isReviewOrExpiringDoc).length;
-    return { total, approved, pending, reviewOrExpiring };
-  }, [scopedKnowledgeBase]);
-
   const uniqueAuthorities = useMemo(
     () => Array.from(new Set(scopedKnowledgeBase.map((d) => d.issuingAuthority))).sort(),
     [scopedKnowledgeBase],
@@ -105,7 +96,7 @@ export const KnowledgeLibraryPage: React.FC = () => {
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const tab of KB_CATEGORY_TABS) {
-      map[tab.id] = scopedKnowledgeBase.filter((d) => matchesKbCategory(d.docType, tab.id)).length;
+      map[tab.id] = scopedKnowledgeBase.filter((d) => matchesKbCategory(d, tab.id)).length;
     }
     return map;
   }, [scopedKnowledgeBase]);
@@ -113,8 +104,8 @@ export const KnowledgeLibraryPage: React.FC = () => {
   const filteredDocs = useMemo(() => {
     const q = kbListFilters.search.trim().toLowerCase();
     return scopedKnowledgeBase.filter((doc) => {
-      if (!matchesKbCategory(doc.docType, kbListFilters.category)) return false;
-      if (docTypeExact !== 'ALL' && doc.docType !== docTypeExact) return false;
+      if (!matchesKbCategory(doc, kbListFilters.category)) return false;
+      if (docTypeExact !== 'ALL' && resolveDocPolicyCategory(doc) !== docTypeExact && doc.docType !== docTypeExact) return false;
       if (kbListFilters.department !== 'ALL' && doc.department !== kbListFilters.department) return false;
       if (kbListFilters.issuingAuthority !== 'ALL' && doc.issuingAuthority !== kbListFilters.issuingAuthority) return false;
       if (kbListFilters.approvalStatus !== 'ALL' && doc.approvalStatus !== kbListFilters.approvalStatus) return false;
@@ -227,7 +218,6 @@ export const KnowledgeLibraryPage: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <IntegrationStatusBanner backendOnline={backendOnline} status={integrationStatus} />
       {/* Page Header */}
       <div
         className="page-header"
@@ -241,9 +231,9 @@ export const KnowledgeLibraryPage: React.FC = () => {
         }}
       >
         <div style={{ flex: '1 1 420px' }}>
-          <h1 className="page-title">Procurement Knowledge Base</h1>
+          <h1 className="page-title">Centralized Policy Library (Knowledge Base)</h1>
           <p className="page-subtitle">
-            Manage approved procurement rules, policies, circulars, templates and checklists used by the Tender Compliance Assistant.
+            Manage global, category-specific, department-specific, statutory, and internal GEL procurement policies with tender-specific applicability evaluation.
           </p>
         </div>
         <div className="page-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -267,39 +257,55 @@ export const KnowledgeLibraryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid-kpi">
+      {/* Policy Applicability Dashboard Summary Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
         <KpiCard
-          label="Total Documents"
-          value={summary.total}
-          sublabel="Accessible in department scope"
+          label="Total Policies"
+          value={policyDashboardStats.totalPolicies}
+          sublabel="Centralized library inventory"
           icon={<BookOpen size={19} />}
           accentColor="var(--gel-blue)"
           onClick={() => resetFilters()}
         />
         <KpiCard
-          label="Approved Documents"
-          value={summary.approved}
-          sublabel="Active authoritative RAG rules"
+          label="Active Policies"
+          value={policyDashboardStats.activePolicies}
+          sublabel="Approved & Active authoritative rules"
           icon={<ShieldCheck size={19} />}
           accentColor="var(--gel-green)"
-          onClick={() => setKbListFilters((prev) => ({ ...prev, approvalStatus: 'Approved' }))}
+          onClick={() => setKbListFilters((prev) => ({ ...prev, approvalStatus: 'Active' }))}
+        />
+        <KpiCard
+          label="Draft Policies"
+          value={policyDashboardStats.draftPolicies}
+          sublabel="Excluded until approved"
+          icon={<Edit3 size={19} />}
+          accentColor="#64748B"
+          onClick={() => setKbListFilters((prev) => ({ ...prev, approvalStatus: 'Draft' }))}
         />
         <KpiCard
           label="Pending Approval"
-          value={summary.pending}
-          sublabel="Uploaded, processing or under review"
+          value={policyDashboardStats.pendingApprovalPolicies}
+          sublabel="Submitted for Reviewer sign-off"
           icon={<Clock size={19} />}
           accentColor="var(--gel-orange)"
-          onClick={() => setKbListFilters((prev) => ({ ...prev, versionStatus: 'Under Review / Pending', approvalStatus: 'ALL' }))}
+          onClick={() => setKbListFilters((prev) => ({ ...prev, approvalStatus: 'Submitted for Review' }))}
         />
         <KpiCard
-          label="Documents Under Review / Expiring"
-          value={summary.reviewOrExpiring}
-          sublabel="Requires review decision or renewal"
+          label="Expired / Superseded"
+          value={policyDashboardStats.expiredOrSupersededPolicies}
+          sublabel="Historical & archived versions"
+          icon={<FileText size={19} />}
+          accentColor="#475569"
+          onClick={() => setKbListFilters((prev) => ({ ...prev, versionStatus: 'Superseded / Retired', approvalStatus: 'ALL' }))}
+        />
+        <KpiCard
+          label="Requiring Applicability Review"
+          value={policyDashboardStats.requiringApplicabilityReview}
+          sublabel="Flagged across active tenders"
           icon={<Sparkles size={19} />}
           accentColor="#B95D0C"
-          onClick={() => setKbListFilters((prev) => ({ ...prev, expiryWindow: 'Expiring Soon', approvalStatus: 'ALL' }))}
+          onClick={() => navigateToRoute('/tenders/view/tnd-scn-c-special/policy-applicability')}
         />
       </div>
 
@@ -371,14 +377,14 @@ export const KnowledgeLibraryPage: React.FC = () => {
 
           <select
             className="select"
-            aria-label="Filter by document category"
+            aria-label="Filter by policy category"
             value={docTypeExact}
             onChange={(e) => setDocTypeExact(e.target.value)}
           >
-            <option value="ALL">All Document Categories</option>
-            {KB_DOC_TYPES.map((dt) => (
-              <option key={dt} value={dt}>
-                {dt}
+            <option value="ALL">All Policy Categories</option>
+            {POLICY_CATEGORIES.map((pc) => (
+              <option key={pc} value={pc}>
+                {pc}
               </option>
             ))}
           </select>
@@ -420,14 +426,17 @@ export const KnowledgeLibraryPage: React.FC = () => {
             value={kbListFilters.approvalStatus}
             onChange={(e) => setKbListFilters((prev) => ({ ...prev, approvalStatus: e.target.value }))}
           >
-            <option value="ALL">All Approval Statuses</option>
+            <option value="ALL">All Lifecycle Statuses</option>
+            <option value="Active">Active</option>
             <option value="Approved">Approved</option>
-            <option value="Under Review">Under Review</option>
-            <option value="Uploaded">Uploaded</option>
-            <option value="Processing">Processing</option>
-            <option value="Clarification Requested">Clarification Requested</option>
-            <option value="Rejected">Rejected</option>
             <option value="Draft">Draft</option>
+            <option value="Submitted for Review">Submitted for Review</option>
+            <option value="Under Review">Under Review</option>
+            <option value="Clarification Requested">Clarification Requested</option>
+            <option value="Superseded">Superseded</option>
+            <option value="Expired">Expired</option>
+            <option value="Archived">Archived</option>
+            <option value="Rejected">Rejected</option>
             <option value="Retired">Retired</option>
           </select>
 
@@ -564,7 +573,12 @@ export const KnowledgeLibraryPage: React.FC = () => {
                         </div>
                       </td>
                       <td>
-                        <ToneBadge tone="blue">{doc.docType}</ToneBadge>
+                        <ToneBadge tone="blue">{resolveDocPolicyCategory(doc)}</ToneBadge>
+                        {doc.minValueCr != null && (
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
+                            Threshold &ge; INR {doc.minValueCr} Cr
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12, fontWeight: 600 }}>
@@ -582,7 +596,7 @@ export const KnowledgeLibraryPage: React.FC = () => {
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
                           <ToneBadge tone={getStatusTone(doc.approvalStatus)}>{doc.approvalStatus}</ToneBadge>
-                          {doc.approvalStatus === 'Approved' && (
+                          {(doc.approvalStatus === 'Approved' || doc.approvalStatus === 'Active') && (
                             <span style={{ fontSize: 10.5, color: 'var(--gel-green-dark)', fontWeight: 600 }}>
                               Authoritative
                             </span>

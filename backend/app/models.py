@@ -72,8 +72,16 @@ class TenderModel(Base):
         String(64), ForeignKey('departments.id', ondelete='RESTRICT'), nullable=False, index=True
     )
     category: Mapped[str] = mapped_column(String(160), nullable=False)
+    procurement_category: Mapped[str] = mapped_column(String(120), default='General', nullable=False)
+    procurement_type: Mapped[str] = mapped_column(String(64), default='Goods', nullable=False)
+    procurement_method: Mapped[str] = mapped_column(String(80), default='Open e-Tender', nullable=False)
     estimated_value_cr: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    publication_date: Mapped[str] = mapped_column(String(32), default='2026-12-10', nullable=False)
     submission_deadline: Mapped[str] = mapped_column(String(32), nullable=False)
+    location_jurisdiction: Mapped[str] = mapped_column(String(160), default='Gujarat State', nullable=False)
+    special_conditions_text: Mapped[str] = mapped_column(Text, default='', nullable=False)
+    classification_confirmed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    analysis_needs_revalidation: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     document_status: Mapped[str] = mapped_column(String(48), default='Draft Intake', nullable=False)
     analysis_status: Mapped[str] = mapped_column(String(48), default='Not Started', nullable=False)
     assigned_officer: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -167,6 +175,7 @@ class KnowledgeDocumentModel(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(260), nullable=False)
     doc_type: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    policy_category: Mapped[str] = mapped_column(String(100), default='Global Procurement Policies', nullable=False, index=True)
     issuing_authority: Mapped[str] = mapped_column(String(180), nullable=False)
     jurisdiction: Mapped[str] = mapped_column(String(180), nullable=False)
     department: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
@@ -175,6 +184,10 @@ class KnowledgeDocumentModel(Base):
     expiry_date: Mapped[str] = mapped_column(String(32), nullable=False)
     version: Mapped[str] = mapped_column(String(24), nullable=False)
     approval_status: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    min_value_cr: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_value_cr: Mapped[float | None] = mapped_column(Float, nullable=True)
+    supersedes_policy_ref: Mapped[str] = mapped_column(String(120), default='', nullable=False)
+    superseded_by_ref: Mapped[str] = mapped_column(String(120), default='', nullable=False)
     processing_status: Mapped[str] = mapped_column(String(32), default='Processed', nullable=False)
     owner: Mapped[str] = mapped_column(String(120), nullable=False)
     uploaded_by: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -399,6 +412,7 @@ class ComplianceFindingModel(Base):
     explanation: Mapped[str] = mapped_column(Text, default='', nullable=False)
     supporting_evidence: Mapped[str] = mapped_column(Text, nullable=False)
     applicable_rule_ref: Mapped[str] = mapped_column(String(180), default='Internal Tender Consistency / Structure Check', nullable=False)
+    applicable_policy_version: Mapped[str] = mapped_column(String(24), default='', nullable=False)
     applicable_kb_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     suggested_correction: Mapped[str] = mapped_column(Text, default='', nullable=False)
     confidence_score: Mapped[int] = mapped_column(Integer, default=85, nullable=False)
@@ -509,6 +523,7 @@ class BidderCriterionModel(Base):
     )
     criterion_name: Mapped[str] = mapped_column(String(140), nullable=False)
     requirement: Mapped[str] = mapped_column(Text, nullable=False)
+    applicable_policy_ref: Mapped[str] = mapped_column(String(180), default='', nullable=False)
     tender_clause: Mapped[str] = mapped_column(String(120), nullable=False)
     submitted_info: Mapped[str] = mapped_column(Text, default='', nullable=False)
     extracted_value: Mapped[str] = mapped_column(String(220), default='', nullable=False)
@@ -545,4 +560,97 @@ class DepartmentTaskModel(Base):
     priority: Mapped[str] = mapped_column(String(24), default='High', nullable=False)  # Normal|High|Urgent
     remarks_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     history_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class TenderPolicyMappingModel(Base):
+    """Per-tender Policy Applicability evaluation & human confirmation record."""
+    __tablename__ = 'tender_policy_mappings'
+    __table_args__ = (UniqueConstraint('tender_id', 'policy_id', name='uq_tender_policy_map'),)
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tender_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey('tenders.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    policy_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey('knowledge_documents.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    policy_name: Mapped[str] = mapped_column(String(260), nullable=False)
+    policy_category: Mapped[str] = mapped_column(String(100), nullable=False)
+    policy_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(24), nullable=False)
+    applicability_status: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    system_suggested_status: Mapped[str] = mapped_column(String(48), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, default='', nullable=False)
+    matched_conditions_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    failed_conditions_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    override_reference: Mapped[str] = mapped_column(String(180), default='', nullable=False)
+    last_reviewed_by: Mapped[str] = mapped_column(String(120), default='', nullable=False)
+    last_reviewed_at: Mapped[str] = mapped_column(String(40), default='', nullable=False)
+    reviewer_comments: Mapped[str] = mapped_column(Text, default='', nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class TenderSpecificConditionModel(Base):
+    """Tender-specific extracted requirements isolated from global policy library."""
+    __tablename__ = 'tender_specific_conditions'
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tender_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey('tenders.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    requirement_description: Mapped[str] = mapped_column(Text, nullable=False)
+    clause_reference: Mapped[str] = mapped_column(String(140), nullable=False)
+    page_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    extracted_value: Mapped[str] = mapped_column(String(240), default='', nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, default='', nullable=False)
+    source_doc_name: Mapped[str] = mapped_column(String(260), default='', nullable=False)
+    verification_status: Mapped[str] = mapped_column(String(48), default='Extracted (Pending Verify)', nullable=False)
+    reviewer_comments: Mapped[str] = mapped_column(Text, default='', nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class PolicyConflictModel(Base):
+    """Detected conflicts between tender special conditions and mandatory/superseding policies."""
+    __tablename__ = 'policy_conflicts'
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tender_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey('tenders.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    conflict_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    policy_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    policy_name: Mapped[str] = mapped_column(String(260), nullable=False)
+    policy_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    policy_source_ref: Mapped[str] = mapped_column(String(260), default='', nullable=False)
+    tender_clause_ref: Mapped[str] = mapped_column(String(160), default='', nullable=False)
+    tender_source_ref: Mapped[str] = mapped_column(String(260), default='', nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[str] = mapped_column(String(24), default='Critical', nullable=False)
+    status: Mapped[str] = mapped_column(String(48), default='Requires Review', nullable=False, index=True)
+    assigned_reviewer: Mapped[str] = mapped_column(String(120), default='', nullable=False)
+    resolution_justification: Mapped[str] = mapped_column(Text, default='', nullable=False)
+    resolved_by: Mapped[str] = mapped_column(String(120), default='', nullable=False)
+    resolved_at: Mapped[str] = mapped_column(String(40), default='', nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class PolicyDecisionAuditModel(Base):
+    """Immutable audit log of manual policy applicability confirmations, exclusions & conflict resolutions."""
+    __tablename__ = 'policy_decision_audits'
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tender_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey('tenders.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    policy_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    policy_name: Mapped[str] = mapped_column(String(260), nullable=False)
+    user_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    user_role: Mapped[str] = mapped_column(String(120), nullable=False)
+    timestamp: Mapped[str] = mapped_column(String(40), nullable=False)
+    action: Mapped[str] = mapped_column(String(140), nullable=False)
+    previous_status: Mapped[str] = mapped_column(String(48), nullable=False)
+    new_status: Mapped[str] = mapped_column(String(48), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, default='', nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

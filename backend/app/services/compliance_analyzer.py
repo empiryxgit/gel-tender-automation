@@ -13,9 +13,13 @@ from app.models import (
     DepartmentModel,
     DocumentExtractionModel,
     KnowledgeDocumentModel,
+    PolicyConflictModel,
     TenderDocumentModel,
     TenderModel,
+    TenderPolicyMappingModel,
+    TenderSpecificConditionModel,
 )
+from app.services.policy_engine import sync_tender_policy_applicability
 
 ALL_COMPLIANCE_CATEGORIES: list[str] = [
     'Formatting & Structure',
@@ -119,21 +123,60 @@ def _load_tender_pages(
     return records
 
 
-def _load_authoritative_kb_rules(db: Session, department_name: str) -> list[KnowledgeDocumentModel]:
-    """Loads ONLY Approved & non-excluded Knowledge Base documents applicable to the department."""
-    all_kb = (
-        db.query(KnowledgeDocumentModel)
-        .filter(KnowledgeDocumentModel.approval_status == 'Approved')
+def _load_tender_policy_context(db: Session, tender: TenderModel) -> dict[str, Any]:
+    """
+    Loads ONLY tender-specific Applicable policies, plus pending confirmation & conflict lists.
+    Never retrieves or applies policies marked Not Applicable for this tender.
+    """
+    mappings = db.query(TenderPolicyMappingModel).filter(TenderPolicyMappingModel.tender_id == tender.id).all()
+    if not mappings and db.query(KnowledgeDocumentModel).count() > 0:
+        sync_tender_policy_applicability(db, tender, preserve_manual_overrides=True)
+        mappings = db.query(TenderPolicyMappingModel).filter(TenderPolicyMappingModel.tender_id == tender.id).all()
+
+    policy_ids = [m.policy_id for m in mappings]
+    kb_map = (
+        {
+            kb.id: kb
+            for kb in db.query(KnowledgeDocumentModel).filter(KnowledgeDocumentModel.id.in_(policy_ids)).all()
+        }
+        if policy_ids
+        else {}
+    )
+
+    applicable_kbs: list[KnowledgeDocumentModel] = []
+    pending_names: list[str] = []
+    excluded_names: list[str] = []
+    for m in mappings:
+        kb = kb_map.get(m.policy_id)
+        if not kb:
+            continue
+        if m.applicability_status == 'Applicable' and kb.approval_status in ('Approved', 'Active'):
+            applicable_kbs.append(kb)
+        elif m.applicability_status == 'Requires Confirmation':
+            pending_names.append(f'{m.policy_reference}: {m.policy_name}')
+        else:
+            excluded_names.append(f'{m.policy_reference} ({m.applicability_status})')
+
+    open_conflicts = (
+        db.query(PolicyConflictModel)
+        .filter(
+            PolicyConflictModel.tender_id == tender.id,
+            PolicyConflictModel.status.in_(['Requires Review', 'Assigned', 'Escalated']),
+        )
         .all()
     )
-    matched: list[KnowledgeDocumentModel] = []
-    for kb in all_kb:
-        app_status = (kb.applicability_json or {}).get('applicabilityStatus', 'Applicable')
-        if app_status == 'Not Applicable':
-            continue
-        if kb.department in ('All Departments', department_name):
-            matched.append(kb)
-    return matched
+    conditions = (
+        db.query(TenderSpecificConditionModel)
+        .filter(TenderSpecificConditionModel.tender_id == tender.id)
+        .all()
+    )
+    return {
+        'applicable_kbs': applicable_kbs,
+        'pending_names': pending_names,
+        'excluded_names': excluded_names,
+        'open_conflicts': open_conflicts,
+        'conditions': conditions,
+    }
 
 
 def _verify_finding_against_sources(
@@ -171,11 +214,14 @@ def _verify_finding_against_sources(
         if not kb_match:
             # Never allow ungrounded or invented legal/policy citations
             candidate['applicableRuleRef'] = INTERNAL_RULE_LABEL
+            candidate['applicablePolicyVersion'] = ''
             candidate['applicableKbId'] = None
         else:
             candidate['applicableKbId'] = kb_match.id
+            candidate['applicablePolicyVersion'] = kb_match.version
     else:
         candidate['applicableRuleRef'] = INTERNAL_RULE_LABEL
+        candidate['applicablePolicyVersion'] = ''
         candidate['applicableKbId'] = None
 
     return candidate
@@ -826,6 +872,7 @@ def serialize_finding(f: ComplianceFindingModel) -> dict[str, Any]:
         'explanation': f.explanation or f.description,
         'supportingEvidence': f.supporting_evidence,
         'applicableRuleRef': f.applicable_rule_ref,
+        'applicablePolicyVersion': f.applicable_policy_version,
         'applicableKbId': f.applicable_kb_id,
         'suggestedCorrection': f.suggested_correction,
         'confidenceScore': f.confidence_score,
@@ -956,7 +1003,11 @@ def execute_tender_compliance_analysis(
     started_at = _now_label()
     all_pages = _load_tender_pages(db, tender, None)
     target_pages = _load_tender_pages(db, tender, selected_doc_ids) if selected_doc_ids else all_pages
-    kb_rules = _load_authoritative_kb_rules(db, dept_name)
+    policy_ctx = _load_tender_policy_context(db, tender)
+    kb_rules = policy_ctx['applicable_kbs']
+    pending_names = policy_ctx['pending_names']
+    excluded_names = policy_ctx['excluded_names']
+    open_conflicts = policy_ctx['open_conflicts']
 
     settings = get_settings()
     azure_ai_active = settings.azure_openai_configured
@@ -973,6 +1024,50 @@ def execute_tender_compliance_analysis(
         default_reviewer=default_reviewer,
         selected_categories=selected_categories,
     )
+    if (pending_names or open_conflicts) and target_pages and (not selected_categories or 'Procurement Rule Compliance' in selected_categories):
+        p0 = target_pages[0]
+        if pending_names:
+            generated.append({
+                'category': 'Procurement Rule Compliance',
+                'severity': 'Major',
+                'status': 'Review',
+                'documentId': p0.doc_id,
+                'documentRef': p0.doc_name,
+                'pageNumber': p0.page_number,
+                'clauseNumber': 'Pending Policy Applicability Confirmation',
+                'description': f'{len(pending_names)} policy(ies) require human confirmation before compliance completeness can be finalized: {", ".join(pending_names)}.',
+                'explanation': 'Policies marked Requires Confirmation are never silently applied or ignored.',
+                'supportingEvidence': f'Pending review queue: {"; ".join(pending_names)}',
+                'applicableRuleRef': INTERNAL_RULE_LABEL,
+                'applicablePolicyVersion': '',
+                'applicableKbId': None,
+                'suggestedCorrection': 'Open Policy Applicability tab and Confirm Applicability or Mark Not Applicable with documented reason.',
+                'confidenceScore': 95,
+                'assignedReviewer': default_reviewer,
+                'reviewerStatus': 'Pending Review',
+                'isAiGenerated': True,
+            })
+        for cf in open_conflicts:
+            generated.append({
+                'category': 'Procurement Rule Compliance',
+                'severity': cf.severity,
+                'status': 'Issue',
+                'documentId': p0.doc_id,
+                'documentRef': p0.doc_name,
+                'pageNumber': p0.page_number,
+                'clauseNumber': cf.tender_clause_ref,
+                'description': f'Policy Conflict ({cf.conflict_type}): {cf.description}',
+                'explanation': f'Conflicting Policy Source: {cf.policy_source_ref} vs Tender Source: {cf.tender_source_ref}.',
+                'supportingEvidence': cf.description,
+                'applicableRuleRef': cf.policy_reference,
+                'applicablePolicyVersion': '',
+                'applicableKbId': cf.policy_id,
+                'suggestedCorrection': 'Route to authorized Reviewer / Approver under Policy Applicability -> Conflicts to record human decision and justification.',
+                'confidenceScore': 96,
+                'assignedReviewer': cf.assigned_reviewer or default_reviewer,
+                'reviewerStatus': 'Pending Review',
+                'isAiGenerated': True,
+            })
     if azure_ai_active and target_pages:
         try:
             ai_findings = _run_azure_openai_checks(
@@ -1054,6 +1149,7 @@ def execute_tender_compliance_analysis(
             explanation=item['explanation'],
             supporting_evidence=item['supportingEvidence'],
             applicable_rule_ref=item['applicableRuleRef'],
+            applicable_policy_version=item.get('applicablePolicyVersion', ''),
             applicable_kb_id=item.get('applicableKbId'),
             suggested_correction=item['suggestedCorrection'],
             confidence_score=item['confidenceScore'],
@@ -1115,7 +1211,8 @@ def execute_tender_compliance_analysis(
     )
     db.add(run_record)
 
-    tender.analysis_status = 'Review In Progress' if (iss_cnt > 0 or rev_cnt > 0) else 'Completed'
+    tender.analysis_status = 'Review In Progress' if (iss_cnt > 0 or rev_cnt > 0 or pending_names or open_conflicts) else 'Completed'
+    tender.analysis_needs_revalidation = False
     tender.last_updated = completed_at
     db.commit()
     db.refresh(run_record)
@@ -1138,4 +1235,7 @@ def execute_tender_compliance_analysis(
         'run': serialize_run(run_record),
         'findings': [serialize_finding(f) for f in final_findings],
         'dimensionSummary': dim_summary,
+        'policyPendingCount': len(pending_names) + len(open_conflicts),
+        'pendingPolicyNames': pending_names,
+        'excludedPolicyNames': excluded_names,
     }

@@ -10,10 +10,20 @@ from app.database import get_db
 from app.models import (
     DepartmentModel,
     DocumentExtractionModel,
+    PolicyConflictModel,
+    PolicyDecisionAuditModel,
     TenderActivityModel,
     TenderDocumentModel,
     TenderDocumentVersionModel,
     TenderModel,
+    TenderPolicyMappingModel,
+    TenderSpecificConditionModel,
+)
+from app.routers.policy_applicability import (
+    serialize_condition,
+    serialize_conflict,
+    serialize_decision_audit,
+    serialize_mapping,
 )
 from app.schemas import (
     ApiActionResult,
@@ -24,6 +34,7 @@ from app.schemas import (
 )
 from app.services.background_worker import process_document_extraction_job
 from app.services.blob_storage import blob_storage_service, sanitize_filename
+from app.services.policy_engine import sync_tender_policy_applicability
 
 router = APIRouter(prefix='/api/v1/tenders', tags=['Tender Management'])
 
@@ -34,15 +45,46 @@ def _now_label() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M IST')
 
 
-def _serialize_tender(t: TenderModel) -> dict[str, Any]:
+def _serialize_tender(t: TenderModel, db: Session | None = None) -> dict[str, Any]:
+    mappings = (
+        db.query(TenderPolicyMappingModel).filter(TenderPolicyMappingModel.tender_id == t.id).all()
+        if db is not None
+        else []
+    )
+    conditions = (
+        db.query(TenderSpecificConditionModel).filter(TenderSpecificConditionModel.tender_id == t.id).all()
+        if db is not None
+        else []
+    )
+    conflicts = (
+        db.query(PolicyConflictModel).filter(PolicyConflictModel.tender_id == t.id).all()
+        if db is not None
+        else []
+    )
+    audits = (
+        db.query(PolicyDecisionAuditModel)
+        .filter(PolicyDecisionAuditModel.tender_id == t.id)
+        .order_by(PolicyDecisionAuditModel.created_at.desc())
+        .all()
+        if db is not None
+        else []
+    )
     return {
         'id': t.id,
         'referenceNo': t.reference_no,
         'title': t.title,
         'departmentId': t.department_id,
         'category': t.category,
+        'procurementCategory': t.procurement_category,
+        'procurementType': t.procurement_type,
+        'procurementMethod': t.procurement_method,
         'estimatedValueCr': t.estimated_value_cr,
+        'publicationDate': t.publication_date,
         'submissionDeadline': t.submission_deadline,
+        'locationJurisdiction': t.location_jurisdiction,
+        'specialConditionsText': t.special_conditions_text,
+        'classificationConfirmed': t.classification_confirmed,
+        'analysisNeedsRevalidation': t.analysis_needs_revalidation,
         'documentStatus': t.document_status,
         'analysisStatus': t.analysis_status,
         'assignedOfficer': t.assigned_officer,
@@ -50,6 +92,10 @@ def _serialize_tender(t: TenderModel) -> dict[str, Any]:
         'overdueReview': t.overdue_review,
         'ruleReferences': t.rule_references_json or [],
         'comments': t.comments_json or [],
+        'policyMappings': [serialize_mapping(m) for m in mappings],
+        'tenderConditions': [serialize_condition(c) for c in conditions],
+        'policyConflicts': [serialize_conflict(cf) for cf in conflicts],
+        'policyDecisionAudits': [serialize_decision_audit(a) for a in audits],
         'documents': [
             {
                 'id': d.id,
@@ -151,7 +197,7 @@ def list_tenders(
             for t in tenders
             if q in t.reference_no.lower() or q in t.title.lower() or q in t.assigned_officer.lower()
         ]
-    return {'items': [_serialize_tender(t) for t in tenders], 'total': len(tenders)}
+    return {'items': [_serialize_tender(t, db) for t in tenders], 'total': len(tenders)}
 
 
 @router.post('', status_code=status.HTTP_201_CREATED)
@@ -176,17 +222,27 @@ def register_tender(
         title=payload.title.strip(),
         department_id=payload.departmentId,
         category=payload.category.strip(),
+        procurement_category=payload.procurementCategory.strip(),
+        procurement_type=payload.procurementType.strip(),
+        procurement_method=payload.procurementMethod.strip(),
         estimated_value_cr=payload.estimatedValueCr,
+        publication_date=payload.publicationDate,
         submission_deadline=payload.submissionDeadline,
+        location_jurisdiction=payload.locationJurisdiction.strip(),
+        special_conditions_text=payload.specialConditionsText.strip(),
+        classification_confirmed=True,
+        analysis_needs_revalidation=False,
         document_status='Draft Intake',
         analysis_status='Not Started',
         assigned_officer=payload.assignedOfficer.strip(),
         last_updated=now,
         overdue_review=False,
-        rule_references_json=['GEL GTC & STC R1 Goods / RC Standard', 'GoG FD GR 01/04/2026 (Approved Banks)'],
+        rule_references_json=[],
         comments_json=[],
     )
     db.add(tender)
+    db.flush()
+    sync_tender_policy_applicability(db, tender, actor_name=ctx.user.name, preserve_manual_overrides=False)
     db.add(
         TenderActivityModel(
             event_id=f'act-{int(datetime.now(timezone.utc).timestamp() * 1000)}',
@@ -202,7 +258,7 @@ def register_tender(
         tender.department_id, 'New Intake', 'Draft Intake',
     )
     db.commit()
-    return _serialize_tender(_load_tender(db, tid))
+    return _serialize_tender(_load_tender(db, tid), db)
 
 
 @router.get('/{tender_id}')
@@ -213,7 +269,7 @@ def get_tender_detail(
 ):
     tender = _load_tender(db, tender_id)
     require_permission(db, ctx, 'tender-list', 'view', department_id=tender.department_id, resource_ref=tender.reference_no)
-    return _serialize_tender(tender)
+    return _serialize_tender(tender, db)
 
 
 @router.patch('/{tender_id}')
@@ -227,8 +283,30 @@ def update_tender_metadata(
     require_permission(db, ctx, 'tender-list', 'edit', department_id=tender.department_id, resource_ref=tender.reference_no)
 
     prev_status = tender.document_status
+    classification_changed = False
     if payload.category is not None:
         tender.category = payload.category
+    if payload.procurementCategory is not None and payload.procurementCategory != tender.procurement_category:
+        tender.procurement_category = payload.procurementCategory
+        classification_changed = True
+    if payload.procurementType is not None and payload.procurementType != tender.procurement_type:
+        tender.procurement_type = payload.procurementType
+        classification_changed = True
+    if payload.procurementMethod is not None and payload.procurement_method != payload.procurementMethod:
+        tender.procurement_method = payload.procurementMethod
+        classification_changed = True
+    if payload.estimatedValueCr is not None and abs(payload.estimatedValueCr - tender.estimated_value_cr) > 1e-6:
+        tender.estimated_value_cr = payload.estimatedValueCr
+        classification_changed = True
+    if payload.publicationDate is not None and payload.publicationDate != tender.publication_date:
+        tender.publication_date = payload.publicationDate
+        classification_changed = True
+    if payload.locationJurisdiction is not None and payload.locationJurisdiction != tender.location_jurisdiction:
+        tender.location_jurisdiction = payload.locationJurisdiction
+        classification_changed = True
+    if payload.specialConditionsText is not None and payload.specialConditionsText != tender.special_conditions_text:
+        tender.special_conditions_text = payload.specialConditionsText
+        classification_changed = True
     if payload.assignedOfficer is not None:
         tender.assigned_officer = payload.assignedOfficer
     if payload.submissionDeadline is not None:
@@ -238,6 +316,15 @@ def update_tender_metadata(
     if payload.analysisStatus is not None:
         tender.analysis_status = payload.analysisStatus
     tender.last_updated = _now_label()
+
+    if classification_changed:
+        sync_tender_policy_applicability(
+            db,
+            tender,
+            actor_name=ctx.user.name,
+            preserve_manual_overrides=True,
+            flag_revalidation_if_analyzed=(tender.analysis_status in ('Completed', 'Review In Progress', 'Approved')),
+        )
 
     db.add(
         TenderActivityModel(
@@ -254,7 +341,7 @@ def update_tender_metadata(
         tender.department_id, prev_status, tender.document_status,
     )
     db.commit()
-    return _serialize_tender(_load_tender(db, tender.id))
+    return _serialize_tender(_load_tender(db, tender.id), db)
 
 
 @router.delete('/{tender_id}', response_model=ApiActionResult)
@@ -426,7 +513,7 @@ async def upload_tender_document(
         'version': version,
         'processingStatus': 'Uploaded',
         'storageMode': blob_res.storage_mode,
-        'tender': _serialize_tender(_load_tender(db, tender_id)),
+        'tender': _serialize_tender(_load_tender(db, tender_id), db),
     }
 
 

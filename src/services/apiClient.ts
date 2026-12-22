@@ -12,12 +12,19 @@ import {
   IntegrationStatus,
   KnowledgeApplicability,
   KnowledgeDocument,
+  PolicyApplicabilityStatus,
+  PolicyConflict,
+  PolicyConflictStatus,
+  PolicyDashboardStats,
+  PolicyDecisionAudit,
   RagChatResponse,
   Role,
   RunAnalysisResult,
   TaskAssignment,
   Tender,
+  TenderPolicyMapping,
   TenderRequirementItem,
+  TenderSpecificCondition,
   User,
 } from '../types';
 
@@ -235,7 +242,7 @@ export async function submitKnowledgeApi(userId: string, kbId: string): Promise<
 export async function reviewKnowledgeApi(
   userId: string,
   kbId: string,
-  decision: 'Approved' | 'Rejected' | 'Clarification Requested' | 'Retired',
+  decision: 'Approved' | 'Active' | 'Rejected' | 'Clarification Requested' | 'Superseded' | 'Expired' | 'Archived' | 'Retired',
   comments: string,
 ): Promise<KnowledgeDocument> {
   return apiRequest<KnowledgeDocument>(
@@ -644,4 +651,155 @@ export async function downloadBackendReportCsv(
   if (params?.tenderId && params.tenderId !== 'ALL') qs.set('tender_id', params.tenderId);
   if (params?.statusFilter && params.statusFilter !== 'ALL') qs.set('status_filter', params.statusFilter);
   await downloadBackendDocument(userId, `/reports/${reportType}?${qs.toString()}`, `GEL_${reportType}_report.csv`);
+}
+
+// --- Policy Applicability Engine & Classification APIs ---
+
+export async function fetchPolicyDashboardApi(userId: string): Promise<PolicyDashboardStats> {
+  return apiRequest<PolicyDashboardStats>('/policies/dashboard', {}, userId);
+}
+
+export async function fetchTenderPoliciesApi(
+  userId: string,
+  tenderId: string,
+): Promise<{
+  tenderId: string;
+  mappings: TenderPolicyMapping[];
+  tenderConditions: TenderSpecificCondition[];
+  conflicts: PolicyConflict[];
+  decisionAudits: PolicyDecisionAudit[];
+  summary: {
+    totalPoliciesEvaluated: number;
+    applicable: number;
+    notApplicable: number;
+    requiresConfirmation: number;
+    overriddenSuperseded: number;
+    openConflicts: number;
+    conditionsCount: number;
+    mappingComplete: boolean;
+  };
+}> {
+  return apiRequest(`/tenders/${encodeURIComponent(tenderId)}/policies`, {}, userId);
+}
+
+export async function updateTenderClassificationApi(
+  userId: string,
+  tenderId: string,
+  payload: {
+    procurementCategory?: string;
+    procurementType?: string;
+    procurementMethod?: string;
+    estimatedValueCr?: number;
+    publicationDate?: string;
+    submissionDeadline?: string;
+    locationJurisdiction?: string;
+    specialConditionsText?: string;
+    classificationConfirmed?: boolean;
+  },
+): Promise<{
+  ok: boolean;
+  analysisNeedsRevalidation: boolean;
+  evaluated: number;
+  conflictsDetected: number;
+}> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/classification`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    userId,
+  );
+}
+
+export async function extractTenderConditionsApi(
+  userId: string,
+  tenderId: string,
+): Promise<{
+  ok: boolean;
+  suggestedProcurementCategory: string;
+  suggestedProcurementType: string;
+  conditionsAdded: number;
+}> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/classification/extract`,
+    { method: 'POST' },
+    userId,
+  );
+}
+
+export async function evaluateTenderPoliciesApi(
+  userId: string,
+  tenderId: string,
+): Promise<{ ok: boolean; evaluated: number; conflictsDetected: number }> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/policies/evaluate`,
+    { method: 'POST' },
+    userId,
+  );
+}
+
+export async function decideTenderPolicyApi(
+  userId: string,
+  tenderId: string,
+  mappingId: string,
+  payload: {
+    applicabilityStatus: PolicyApplicabilityStatus;
+    reason: string;
+    overrideReference?: string;
+    reviewerComments?: string;
+  },
+): Promise<{ mapping: TenderPolicyMapping }> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/policies/${encodeURIComponent(mappingId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    userId,
+  );
+}
+
+export async function addTenderConditionApi(
+  userId: string,
+  tenderId: string,
+  payload: {
+    requirementDescription: string;
+    clauseReference: string;
+    pageNumber: number;
+    category: string;
+    extractedValue: string;
+    evidence: string;
+    sourceDocName?: string;
+  },
+): Promise<{ condition: TenderSpecificCondition }> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/conditions`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    userId,
+  );
+}
+
+export async function updateTenderConditionApi(
+  userId: string,
+  tenderId: string,
+  condId: string,
+  payload: { verificationStatus?: string; reviewerComments?: string },
+): Promise<{ condition: TenderSpecificCondition }> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/conditions/${encodeURIComponent(condId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    userId,
+  );
+}
+
+export async function resolvePolicyConflictApi(
+  userId: string,
+  tenderId: string,
+  conflictId: string,
+  payload: {
+    status: PolicyConflictStatus;
+    assignedReviewer?: string;
+    resolutionJustification: string;
+  },
+): Promise<{ conflict: PolicyConflict }> {
+  return apiRequest(
+    `/tenders/${encodeURIComponent(tenderId)}/conflicts/${encodeURIComponent(conflictId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    userId,
+  );
 }

@@ -20,7 +20,7 @@ import { Modal, ToneBadge, getSeverityTone, getStatusTone } from '../ui/Badges';
 
 interface ApprovalQueueItem {
   id: string;
-  kind: 'finding' | 'kb' | 'bidder';
+  kind: 'finding' | 'kb' | 'bidder' | 'conflict';
   recordRef: string;
   tenderOrDept: string;
   submittedBy: string;
@@ -28,6 +28,7 @@ interface ApprovalQueueItem {
   summary: string;
   status: string;
   sourceId: string;
+  tenderId?: string;
 }
 
 export const ReviewWorkbench: React.FC = () => {
@@ -46,6 +47,7 @@ export const ReviewWorkbench: React.FC = () => {
     addFindingComment,
     reviewKnowledgeDoc,
     updateBidderCriterionDecision,
+    resolvePolicyConflict,
     recordExportAudit,
     notify,
   } = useAppState();
@@ -129,8 +131,27 @@ export const ReviewWorkbench: React.FC = () => {
         });
       });
 
+    scopedTenders.forEach((t) => {
+      (t.policyConflicts ?? [])
+        .filter((cf) => ['Requires Review', 'Assigned', 'Escalated'].includes(cf.status))
+        .forEach((cf) => {
+          items.push({
+            id: `app-cnf-${cf.id}`,
+            kind: 'conflict',
+            recordRef: cf.policyReference,
+            tenderOrDept: t.referenceNo,
+            submittedBy: cf.assignedReviewer || t.assignedOfficer,
+            submissionDate: t.lastUpdated,
+            summary: `[Policy Conflict: ${cf.severity}] ${cf.conflictType} — ${cf.description}`,
+            status: cf.status,
+            sourceId: cf.id,
+            tenderId: t.id,
+          });
+        });
+    });
+
     scopedKnowledgeBase
-      .filter((kb) => ['Under Review', 'Uploaded', 'Clarification Requested'].includes(kb.approvalStatus))
+      .filter((kb) => ['Submitted for Review', 'Under Review', 'Uploaded', 'Clarification Requested'].includes(kb.approvalStatus))
       .forEach((kb) => {
         items.push({
           id: `app-kb-${kb.id}`,
@@ -239,6 +260,24 @@ export const ReviewWorkbench: React.FC = () => {
       const decision =
         action === 'Approve' ? 'Approved' : action === 'Reject' ? 'Rejected' : 'Clarification Requested';
       if (reviewKnowledgeDoc(activeApprovalItem.sourceId, decision, comment)) {
+        setApprovalRemarks('');
+      }
+      return;
+    }
+
+    if (activeApprovalItem.kind === 'conflict' && activeApprovalItem.tenderId) {
+      const targetConflictStatus =
+        action === 'Approve'
+          ? 'Resolved - Policy Enforced'
+          : action === 'Return'
+            ? 'Escalated'
+            : 'Requires Review';
+      if (
+        resolvePolicyConflict(activeApprovalItem.tenderId, activeApprovalItem.sourceId, {
+          status: targetConflictStatus,
+          resolutionJustification: comment,
+        })
+      ) {
         setApprovalRemarks('');
       }
       return;

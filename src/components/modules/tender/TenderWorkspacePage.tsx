@@ -37,9 +37,10 @@ import {
   ReviewerDecision,
   TenderDocument,
 } from '../../../types';
-import { IntegrationStatusBanner, Modal, ProgressBar, ToneBadge, getSeverityTone, getStatusTone } from '../../ui/Badges';
+import { Modal, ProgressBar, ToneBadge, getSeverityTone, getStatusTone } from '../../ui/Badges';
+import { TenderPolicyApplicabilityTab } from './TenderPolicyApplicabilityTab';
 
-type WorkspaceTab = 'overview' | 'documents' | 'analysis' | 'bidders' | 'reviews' | 'activity';
+type WorkspaceTab = 'overview' | 'documents' | 'policy-applicability' | 'analysis' | 'bidders' | 'reviews' | 'activity';
 
 const CHECK_CARDS: { title: string; categories: string[] }[] = [
   { title: 'Formatting & Structure', categories: ['Formatting & Structure'] },
@@ -62,7 +63,6 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
     accessibleDepartments,
     effectiveUser,
     backendOnline,
-    integrationStatus,
     analyzingTenderId,
     canViewMenu,
     canDo,
@@ -79,7 +79,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
   } = useAppState();
 
   const tender = scopedTenders.find((t) => t.id === tenderId) ?? scopedTenders[0];
-  const validTabs: WorkspaceTab[] = ['overview', 'documents', 'analysis', 'bidders', 'reviews', 'activity'];
+  const validTabs: WorkspaceTab[] = ['overview', 'documents', 'policy-applicability', 'analysis', 'bidders', 'reviews', 'activity'];
   const activeTab: WorkspaceTab = validTabs.includes(initialTab as WorkspaceTab)
     ? (initialTab as WorkspaceTab)
     : 'overview';
@@ -363,13 +363,16 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
           </div>
         </div>
 
-        {/* 6 Workspace Tabs */}
+        {/* 7 Workspace Tabs */}
         <div className="tabs" style={{ padding: '0 20px', borderTop: '1px solid var(--border-color)', background: 'var(--bg-hover)' }}>
           <button type="button" className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`} onClick={() => switchTab('overview')}>
             <LayoutList size={15} /> Overview
           </button>
           <button type="button" className={`tab-btn ${activeTab === 'documents' ? 'active' : ''}`} onClick={() => switchTab('documents')}>
             <FileText size={15} /> Documents ({tender.documents.length})
+          </button>
+          <button type="button" className={`tab-btn ${activeTab === 'policy-applicability' ? 'active' : ''}`} onClick={() => switchTab('policy-applicability')}>
+            <ShieldCheck size={15} /> Policy Applicability ({(tender.policyMappings ?? []).filter((m) => m.applicabilityStatus === 'Applicable').length} Applicable)
           </button>
           <button type="button" className={`tab-btn ${activeTab === 'analysis' ? 'active' : ''}`} onClick={() => switchTab('analysis')}>
             <FileSearch size={15} /> Compliance Analysis ({tenderFindings.length})
@@ -381,7 +384,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
             <ClipboardCheck size={15} /> Reviews ({pendingReviewFindings.length} open)
           </button>
           <button type="button" className={`tab-btn ${activeTab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
-            <Activity size={15} /> Activity ({tender.activityHistory.length})
+            <Activity size={15} /> Activity History ({tender.activityHistory.length})
           </button>
         </div>
       </div>
@@ -392,12 +395,18 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
           {/* Workflow Progress Indicator */}
           <div className="card card-body">
             <h2 style={{ fontSize: 15, marginBottom: 12 }}>Compliance Workflow Progress</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
               {[
                 { label: '1. Document Intake', done: step1Done, detail: `${tender.documents.length} file(s) uploaded`, tab: 'documents' as WorkspaceTab },
-                { label: '2. Compliance Analysis', done: step2Done, detail: tender.analysisStatus, tab: 'analysis' as WorkspaceTab },
-                { label: '3. Bidder Evaluation', done: step3Done, detail: `${tenderBidders.length} bidder package(s)`, tab: 'bidders' as WorkspaceTab },
-                { label: '4. Human Review Sign-Off', done: step4Done, detail: `${resolvedCount}/${tenderFindings.length} findings closed`, tab: 'reviews' as WorkspaceTab },
+                {
+                  label: '2. Policy Mapping',
+                  done: (tender.policyMappings ?? []).some((m) => m.applicabilityStatus === 'Applicable') && !(tender.policyConflicts ?? []).some((c) => c.status === 'Requires Review'),
+                  detail: `${(tender.policyMappings ?? []).filter((m) => m.applicabilityStatus === 'Applicable').length} Applicable · ${(tender.policyConflicts ?? []).filter((c) => c.status === 'Requires Review').length} open conflicts`,
+                  tab: 'policy-applicability' as WorkspaceTab,
+                },
+                { label: '3. Compliance Analysis', done: step2Done, detail: tender.analysisStatus, tab: 'analysis' as WorkspaceTab },
+                { label: '4. Bidder Evaluation', done: step3Done, detail: `${tenderBidders.length} bidder package(s)`, tab: 'bidders' as WorkspaceTab },
+                { label: '5. Human Review Sign-Off', done: step4Done, detail: `${resolvedCount}/${tenderFindings.length} findings closed`, tab: 'reviews' as WorkspaceTab },
               ].map((step) => (
                 <button
                   key={step.label}
@@ -511,9 +520,6 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       {/* TAB 2: DOCUMENTS */}
       {activeTab === 'documents' && (
         <div className="card">
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-color)' }}>
-            <IntegrationStatusBanner backendOnline={backendOnline} status={integrationStatus} />
-          </div>
           <div className="card-header">
             <div>
               <h2 style={{ fontSize: 16 }}>Tender Documents ({tender.documents.length})</h2>
@@ -561,15 +567,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
                         ) : (
                           <FileText size={16} color="var(--gel-blue)" />
                         )}
-                        <span>
-                          {doc.name}
-                          {doc.storageMode && doc.storageMode !== 'seeded_reference' && (
-                            <span style={{ display: 'block', fontSize: 11, fontWeight: 500, color: 'var(--text-muted)' }}>
-                              {doc.storageMode === 'azure_blob' ? 'Azure Blob' : 'Mock Local Blob'} ·{' '}
-                              {doc.extractionMode === 'azure_document_intelligence' ? 'Azure DI' : 'Fallback Parser'}
-                            </span>
-                          )}
-                        </span>
+                        <span>{doc.name}</span>
                       </span>
                     </td>
                     <td><ToneBadge tone={doc.format === 'XLSX' ? 'green' : 'blue'}>{doc.format}</ToneBadge></td>
@@ -656,14 +654,38 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
         </div>
       )}
 
-      {/* TAB 3: COMPLIANCE ANALYSIS */}
+      {/* TAB 3: POLICY APPLICABILITY */}
+      {activeTab === 'policy-applicability' && (
+        <TenderPolicyApplicabilityTab tender={tender} />
+      )}
+
+      {/* TAB 4: COMPLIANCE ANALYSIS */}
       {activeTab === 'analysis' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {tender.analysisNeedsRevalidation && (
+            <div className="card card-body" style={{ background: 'var(--gel-orange-light)', borderColor: '#F3D1AE', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <span style={{ fontSize: 13, color: 'var(--gel-orange-dark)', fontWeight: 600 }}>
+                Tender classification or policy applicability changed after the last analysis. Re-run Compliance Analysis to validate against updated Applicable policies.
+              </span>
+              {canRunAnalysis && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => runSimulatedAnalysis(tender.id)}>
+                  Re-Run Compliance Analysis
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="card card-body" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div>
               <h2 style={{ fontSize: 16 }}>Compliance Analysis — {tender.referenceNo}</h2>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                Status: <strong>{tender.analysisStatus}</strong> · {tenderFindings.length} finding(s) recorded
+                Status: <strong>{tender.analysisStatus}</strong> · Evaluating against{' '}
+                <strong>{(tender.policyMappings ?? []).filter((m) => m.applicabilityStatus === 'Applicable').length} Applicable policy(ies)</strong>
+                {(tender.policyMappings ?? []).some((m) => m.applicabilityStatus === 'Requires Confirmation') && (
+                  <span style={{ color: 'var(--gel-orange-dark)', fontWeight: 600 }}>
+                    {' '}· {(tender.policyMappings ?? []).filter((m) => m.applicabilityStatus === 'Requires Confirmation').length} policy pending confirmation
+                  </span>
+                )}
               </div>
             </div>
 
@@ -766,7 +788,9 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
                       </td>
                       <td style={{ fontSize: 12 }}>
                         <div className="mono">{f.applicableRuleRef || 'Internal Check'}</div>
-                        <div style={{ color: 'var(--text-muted)' }}>{f.confidenceScore}% confidence</div>
+                        <div style={{ color: 'var(--text-muted)' }}>
+                          {f.applicablePolicyVersion ? `${f.applicablePolicyVersion} · ` : ''}{f.confidenceScore}% confidence
+                        </div>
                       </td>
                       <td><ToneBadge tone={getStatusTone(f.reviewerStatus)}>{f.reviewerStatus}</ToneBadge></td>
                       <td>
@@ -1173,7 +1197,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
             <div style={{ padding: 12, borderRadius: 8, background: 'var(--bg-hover)', border: '1px solid var(--border-color)', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <div><strong>Tender Reference:</strong> <span className="mono">{tender.referenceNo}</span> · <strong>Uploaded By:</strong> {previewDoc.uploadedBy} ({previewDoc.uploadedAt})</div>
-                <div><strong>Storage:</strong> {previewExtraction?.storageMode ?? previewDoc.storageMode ?? 'seeded_reference'} · <strong>Extraction Engine:</strong> {previewExtraction?.extractionMode ?? previewDoc.extractionMode ?? 'seeded_reference'}</div>
+                <div><strong>Format:</strong> {previewDoc.format} · <strong>Version:</strong> {previewDoc.currentVersion}</div>
               </div>
               <ToneBadge tone={getStatusTone(previewExtraction?.status ?? previewDoc.processingStatus ?? 'Processed')}>
                 {previewExtraction?.status ?? previewDoc.processingStatus ?? 'Processed'}

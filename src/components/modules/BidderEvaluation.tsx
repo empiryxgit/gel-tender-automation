@@ -714,7 +714,9 @@ export const BidderEvaluation: React.FC = () => {
                       <tr key={c.id}>
                         <td style={{ minWidth: 180 }}>
                           <div style={{ fontWeight: 600 }}>{c.criterionName}</div>
-                          <div className="mono" style={{ fontSize: 11, color: 'var(--gel-blue-dark)' }}>{c.tenderClause}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--gel-blue-dark)' }}>
+                            {c.tenderClause} {c.applicablePolicyRef ? `· ${c.applicablePolicyRef}` : ''}
+                          </div>
                           <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>{c.requirement}</div>
                         </td>
                         <td style={{ minWidth: 180, fontSize: 12 }}>{c.submittedInfo}</td>

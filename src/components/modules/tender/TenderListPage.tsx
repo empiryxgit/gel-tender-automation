@@ -11,7 +11,7 @@ import {
 import { DEFAULT_TENDER_LIST_FILTERS, useAppState } from '../../../context/AppStateContext';
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
 import { Tender } from '../../../types';
-import { IntegrationStatusBanner, Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
+import { Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
 
 const DEMO_TODAY_MS = new Date('2026-12-18T00:00:00Z').getTime();
 
@@ -32,8 +32,6 @@ export const TenderListPage: React.FC = () => {
     selectedDepartmentId,
     tenderListFilters,
     setTenderListFilters,
-    backendOnline,
-    integrationStatus,
     canDo,
     navigateToRoute,
     registerExistingTender,
@@ -46,13 +44,18 @@ export const TenderListPage: React.FC = () => {
   const [confirmDeleteTender, setConfirmDeleteTender] = useState<Tender | null>(null);
 
   // Register existing tender form
-  const [regRef, setRegRef] = useState('GEL/C&I-METER/373450');
+  const [regRef, setRegRef] = useState('GEL/CIV/2026-27/108');
   const [regTitle, setRegTitle] = useState('');
   const [regDeptId, setRegDeptId] = useState(accessibleDepartments[0]?.id ?? 'dept-proc');
-  const [regCategory, setRegCategory] = useState('C&I Metering & Volume Correctors');
+  const [regCategory, setRegCategory] = useState('Civil Works');
+  const [regProcType, setRegProcType] = useState('Works');
+  const [regProcMethod, setRegProcMethod] = useState('Open e-Tender');
   const [regVal, setRegVal] = useState('14.5');
+  const [regPubDate, setRegPubDate] = useState('2026-12-10');
   const [regDeadline, setRegDeadline] = useState('2027-02-18');
-  const [regOfficer, setRegOfficer] = useState('Pooja Nair');
+  const [regLocation, setRegLocation] = useState('Gujarat State');
+  const [regSpecial, setRegSpecial] = useState('');
+  const [regOfficer, setRegOfficer] = useState('Kavita Parmar');
 
   const officerOptions = useMemo(() => {
     const names = new Set(scopedTenders.map((t) => t.assignedOfficer));
@@ -125,13 +128,20 @@ export const TenderListPage: React.FC = () => {
       title: regTitle.trim(),
       departmentId: regDeptId,
       category: regCategory,
+      procurementCategory: regCategory,
+      procurementType: regProcType,
+      procurementMethod: regProcMethod,
       estimatedValueCr: Number(regVal) || 10,
+      publicationDate: regPubDate,
       submissionDeadline: regDeadline,
+      locationJurisdiction: regLocation.trim() || 'Gujarat State',
+      specialConditionsText: regSpecial.trim(),
       assignedOfficer: regOfficer,
     });
     if (ok) {
       setRegisterOpen(false);
       setRegTitle('');
+      setRegSpecial('');
     }
   };
 
@@ -141,7 +151,6 @@ export const TenderListPage: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <IntegrationStatusBanner backendOnline={backendOnline} status={integrationStatus} />
       {/* Page Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
         <div>
@@ -375,21 +384,62 @@ export const TenderListPage: React.FC = () => {
           </div>
           <div className="grid-3">
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Category</label>
-              <input className="input" value={regCategory} onChange={(e) => setRegCategory(e.target.value)} />
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Procurement Category</label>
+              <select className="select" value={regCategory} onChange={(e) => setRegCategory(e.target.value)}>
+                <option value="Civil Works">Civil Works</option>
+                <option value="IT Services">IT Services</option>
+                <option value="Special Procurement">Special Procurement</option>
+                <option value="Electrical & Metering">Electrical &amp; Metering</option>
+                <option value="Mechanical">Mechanical</option>
+                <option value="General">General</option>
+              </select>
             </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Procurement Type</label>
+              <select className="select" value={regProcType} onChange={(e) => setRegProcType(e.target.value)}>
+                <option value="Works">Works</option>
+                <option value="Services">Services</option>
+                <option value="Goods">Goods</option>
+                <option value="Consultancy">Consultancy</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Procurement Method</label>
+              <select className="select" value={regProcMethod} onChange={(e) => setRegProcMethod(e.target.value)}>
+                <option value="Open e-Tender">Open e-Tender</option>
+                <option value="Limited Tender">Limited Tender</option>
+                <option value="Single Source / Proprietary">Single Source / Proprietary</option>
+                <option value="Rate Contract">Rate Contract</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid-3">
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Est. Value (INR Cr)</label>
               <input className="input" value={regVal} onChange={(e) => setRegVal(e.target.value)} />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Deadline</label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Publication Date</label>
+              <input className="input" type="date" value={regPubDate} onChange={(e) => setRegPubDate(e.target.value)} />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Closing Date / Deadline</label>
               <input className="input" type="date" value={regDeadline} onChange={(e) => setRegDeadline(e.target.value)} />
             </div>
           </div>
+          <div className="grid-2">
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Location / Jurisdiction</label>
+              <input className="input" value={regLocation} onChange={(e) => setRegLocation(e.target.value)} />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Assigned Officer</label>
+              <input className="input" value={regOfficer} onChange={(e) => setRegOfficer(e.target.value)} required />
+            </div>
+          </div>
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Assigned Officer</label>
-            <input className="input" value={regOfficer} onChange={(e) => setRegOfficer(e.target.value)} required />
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Special Tender Conditions (Optional)</label>
+            <textarea className="textarea" rows={2} value={regSpecial} onChange={(e) => setRegSpecial(e.target.value)} placeholder="e.g., Requested EMD waiver or Single-Source OEM justification" />
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
             <button type="button" className="btn btn-secondary" onClick={() => setRegisterOpen(false)}>Cancel</button>

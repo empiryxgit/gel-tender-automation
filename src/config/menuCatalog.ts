@@ -69,7 +69,7 @@ export const MENU_CATALOG: ModuleDefinition[] = [
       {
         id: 'kb-library',
         parentId: 'knowledge-base',
-        label: 'Knowledge Library',
+        label: 'Policy Library',
         route: '/knowledge-base/library',
         supportedActions: ['view', 'create', 'edit', 'delete', 'approve', 'export'],
       },

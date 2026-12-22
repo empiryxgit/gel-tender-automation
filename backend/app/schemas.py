@@ -24,13 +24,38 @@ class TenderRegisterPayload(BaseModel):
     title: str = Field(min_length=3)
     departmentId: str
     category: str
+    procurementCategory: str = 'General'
+    procurementType: str = 'Goods'
+    procurementMethod: str = 'Open e-Tender'
     estimatedValueCr: float = Field(gt=0)
+    publicationDate: str = '2026-12-10'
     submissionDeadline: str
+    locationJurisdiction: str = 'Gujarat State'
+    specialConditionsText: str = ''
     assignedOfficer: str
+
+
+class TenderClassificationUpdatePayload(BaseModel):
+    procurementCategory: str | None = None
+    procurementType: str | None = None
+    procurementMethod: str | None = None
+    estimatedValueCr: float | None = Field(default=None, gt=0)
+    publicationDate: str | None = None
+    submissionDeadline: str | None = None
+    locationJurisdiction: str | None = None
+    specialConditionsText: str | None = None
+    classificationConfirmed: bool | None = None
 
 
 class TenderMetadataUpdatePayload(BaseModel):
     category: str | None = None
+    procurementCategory: str | None = None
+    procurementType: str | None = None
+    procurementMethod: str | None = None
+    estimatedValueCr: float | None = None
+    publicationDate: str | None = None
+    locationJurisdiction: str | None = None
+    specialConditionsText: str | None = None
     assignedOfficer: str | None = None
     submissionDeadline: str | None = None
     documentStatus: str | None = None
@@ -44,6 +69,7 @@ class TenderCommentPayload(BaseModel):
 class KnowledgeMetadataUpdatePayload(BaseModel):
     name: str | None = None
     docType: str | None = None
+    policyCategory: str | None = None
     ruleReference: str | None = None
     issuingAuthority: str | None = None
     jurisdiction: str | None = None
@@ -51,6 +77,10 @@ class KnowledgeMetadataUpdatePayload(BaseModel):
     effectiveDate: str | None = None
     expiryDate: str | None = None
     owner: str | None = None
+    minValueCr: float | None = None
+    maxValueCr: float | None = None
+    supersedesPolicyRef: str | None = None
+    supersededByRef: str | None = None
     procurementCategories: list[str] | None = None
     keywords: list[str] | None = None
     summary: str | None = None
@@ -59,21 +89,72 @@ class KnowledgeMetadataUpdatePayload(BaseModel):
 class KnowledgeApplicabilityPayload(BaseModel):
     applicableEntity: str
     procurementMethod: str
+    minValueCr: float | None = None
+    maxValueCr: float | None = None
     applicableConditions: str
+    applicabilityRules: list[dict[str, Any]] = Field(default_factory=list)
     exemptionsOrExclusions: str
     relatedRules: list[str] = Field(default_factory=list)
     supersededRules: list[str] = Field(default_factory=list)
+    supersedesPolicyRef: str | None = None
+    supersededByRef: str | None = None
     applicabilityStatus: Literal['Applicable', 'Not Applicable', 'Applicability Requires Review']
     department: str | None = None
     jurisdiction: str | None = None
     issuingAuthority: str | None = None
     effectiveDate: str | None = None
+    expiryDate: str | None = None
     procurementCategories: list[str] | None = None
 
 
 class KnowledgeReviewPayload(BaseModel):
-    decision: Literal['Approved', 'Rejected', 'Clarification Requested', 'Retired']
+    decision: Literal[
+        'Submitted for Review',
+        'Approved',
+        'Active',
+        'Rejected',
+        'Clarification Requested',
+        'Superseded',
+        'Expired',
+        'Archived',
+        'Retired',
+    ]
     comments: str = ''
+
+
+class PolicyMappingDecisionPayload(BaseModel):
+    applicabilityStatus: Literal['Applicable', 'Not Applicable', 'Requires Confirmation', 'Overridden / Superseded']
+    reason: str = Field(min_length=3, max_length=2000)
+    overrideReference: str = ''
+    reviewerComments: str = ''
+
+
+class TenderSpecificConditionCreatePayload(BaseModel):
+    requirementDescription: str = Field(min_length=3)
+    clauseReference: str = Field(min_length=1)
+    pageNumber: int = Field(default=1, ge=1)
+    category: str = 'Technical Qualification'
+    extractedValue: str = ''
+    evidence: str = ''
+    sourceDocName: str = ''
+
+
+class TenderSpecificConditionUpdatePayload(BaseModel):
+    verificationStatus: Literal['Extracted (Pending Verify)', 'Verified', 'Clarification Required', 'Exception Flagged'] | None = None
+    reviewerComments: str | None = None
+    extractedValue: str | None = None
+
+
+class PolicyConflictDecisionPayload(BaseModel):
+    status: Literal[
+        'Requires Review',
+        'Assigned',
+        'Resolved - Policy Enforced',
+        'Resolved - Authorized Exception',
+        'Escalated',
+    ]
+    assignedReviewer: str | None = None
+    resolutionJustification: str = ''
 
 
 class ExtractedPageItem(BaseModel):
@@ -225,6 +306,7 @@ class ComplianceFindingResponse(BaseModel):
     explanation: str = ''
     supportingEvidence: str
     applicableRuleRef: str = ''
+    applicablePolicyVersion: str = ''
     applicableKbId: str | None = None
     suggestedCorrection: str
     confidenceScore: int
@@ -268,6 +350,9 @@ class RunAnalysisResultResponse(BaseModel):
     run: AnalysisRunResponse
     findings: list[ComplianceFindingResponse]
     dimensionSummary: list[AnalysisDimensionCheck]
+    policyPendingCount: int = 0
+    pendingPolicyNames: list[str] = Field(default_factory=list)
+    excludedPolicyNames: list[str] = Field(default_factory=list)
 
 
 class BidderCriterionUpdatePayload(BaseModel):

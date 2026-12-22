@@ -93,6 +93,7 @@ def _serialize_bidder(b: BidderSubmissionModel, *, include_financial_lock_info: 
                 'id': c.id,
                 'criterionName': c.criterion_name,
                 'requirement': c.requirement,
+                'applicablePolicyRef': c.applicable_policy_ref,
                 'tenderClause': c.tender_clause,
                 'submittedInfo': c.submitted_info,
                 'extractedValue': c.extracted_value,

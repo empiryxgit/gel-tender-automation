@@ -43,6 +43,7 @@ def _serialize_kb_doc(doc: KnowledgeDocumentModel) -> dict[str, Any]:
         'id': doc.id,
         'name': doc.name,
         'docType': doc.doc_type,
+        'policyCategory': doc.policy_category or doc.doc_type,
         'issuingAuthority': doc.issuing_authority,
         'jurisdiction': doc.jurisdiction,
         'department': doc.department,
@@ -51,6 +52,10 @@ def _serialize_kb_doc(doc: KnowledgeDocumentModel) -> dict[str, Any]:
         'expiryDate': doc.expiry_date,
         'version': doc.version,
         'approvalStatus': doc.approval_status,
+        'minValueCr': doc.min_value_cr,
+        'maxValueCr': doc.max_value_cr,
+        'supersedesPolicyRef': doc.supersedes_policy_ref,
+        'supersededByRef': doc.superseded_by_ref,
         'processingStatus': doc.processing_status,
         'owner': doc.owner,
         'uploadedBy': doc.uploaded_by,
@@ -117,10 +122,11 @@ def _resolve_dept_id(db: Session, dept_name: str, fallback_dept_ids: set[str]) -
 def _check_kb_dept_access(db: Session, ctx: UserContext, doc: KnowledgeDocumentModel) -> str:
     if doc.department == 'All Departments':
         return next(iter(ctx.accessible_department_ids), 'dept-proc')
-    dept = db.query(DepartmentModel).filter(DepartmentModel.name == doc.department).first()
-    if dept and dept.id not in ctx.accessible_department_ids:
-        require_permission(db, ctx, 'kb-library', 'view', department_id=dept.id, resource_ref=doc.rule_reference)
-    return dept.id if dept else next(iter(ctx.accessible_department_ids), 'dept-proc')
+    tokens = [t.strip() for t in doc.department.split(',') if t.strip()]
+    depts = db.query(DepartmentModel).filter(DepartmentModel.name.in_(tokens)).all()
+    if depts and not any(d.id in ctx.accessible_department_ids for d in depts):
+        require_permission(db, ctx, 'kb-library', 'view', department_id=depts[0].id, resource_ref=doc.rule_reference)
+    return next((d.id for d in depts if d.id in ctx.accessible_department_ids), next(iter(ctx.accessible_department_ids), 'dept-proc'))
 
 
 def _load_kb_doc(db: Session, kb_id: str) -> KnowledgeDocumentModel:
@@ -155,21 +161,26 @@ def list_knowledge_docs(
     }
     allowed_dept_names.add('All Departments')
 
-    docs = (
+    all_docs = (
         db.query(KnowledgeDocumentModel)
         .options(
             selectinload(KnowledgeDocumentModel.versions),
             selectinload(KnowledgeDocumentModel.approval_history),
             selectinload(KnowledgeDocumentModel.activity_history),
         )
-        .filter(KnowledgeDocumentModel.department.in_(list(allowed_dept_names)))
         .all()
     )
+    docs = [
+        d
+        for d in all_docs
+        if d.department == 'All Departments'
+        or any(tok.strip() in allowed_dept_names for tok in (d.department or '').split(','))
+    ]
 
     if doc_type != 'ALL':
-        docs = [d for d in docs if d.doc_type == doc_type]
+        docs = [d for d in docs if d.doc_type == doc_type or d.policy_category == doc_type]
     if department != 'ALL':
-        docs = [d for d in docs if d.department == department]
+        docs = [d for d in docs if department in [tok.strip() for tok in (d.department or '').split(',')] or d.department == department]
     if approval_status != 'ALL':
         docs = [d for d in docs if d.approval_status == approval_status]
     if search.strip():
@@ -204,6 +215,10 @@ async def upload_knowledge_document(
     summary: str = Form(default=''),
     procurementCategories: str = Form(default='All Procurement Categories'),
     keywords: str = Form(default=''),
+    policyCategory: str = Form(default=''),
+    minValueCr: str = Form(default=''),
+    maxValueCr: str = Form(default=''),
+    supersedesPolicyRef: str = Form(default=''),
     submitForApproval: bool = Form(default=False),
     ctx: UserContext = Depends(get_current_user_ctx),
     db: Session = Depends(get_db),
@@ -234,15 +249,18 @@ async def upload_knowledge_document(
     blob_key = f'kb/{kb_id}/{version}/{filename}'
     blob_res = blob_storage_service.upload_bytes(blob_key, data, content_type=file.content_type or 'application/octet-stream')
     now = _now_label()
-    initial_approval = 'Under Review' if submitForApproval else 'Uploaded'
+    initial_approval = 'Submitted for Review' if submitForApproval else 'Draft'
 
     cats = [c.strip() for c in procurementCategories.split(',') if c.strip()] or ['All Procurement Categories']
     kws = [k.strip() for k in keywords.split(',') if k.strip()] or [docType, department]
+    min_v = float(minValueCr) if minValueCr.strip() else None
+    max_v = float(maxValueCr) if maxValueCr.strip() else None
 
     kb = KnowledgeDocumentModel(
         id=kb_id,
         name=name.strip(),
         doc_type=docType.strip(),
+        policy_category=(policyCategory.strip() or docType.strip()),
         issuing_authority=issuingAuthority.strip(),
         jurisdiction=jurisdiction.strip(),
         department=department.strip(),
@@ -251,6 +269,10 @@ async def upload_knowledge_document(
         expiry_date=expiryDate,
         version=version.strip(),
         approval_status=initial_approval,
+        min_value_cr=min_v,
+        max_value_cr=max_v,
+        supersedes_policy_ref=supersedesPolicyRef.strip(),
+        superseded_by_ref='',
         processing_status='Uploaded',
         owner=owner.strip() or ctx.user.name,
         uploaded_by=ctx.user.name,
@@ -374,6 +396,8 @@ def update_knowledge_metadata(
         doc.name = payload.name.strip()
     if payload.docType is not None:
         doc.doc_type = payload.docType.strip()
+    if payload.policyCategory is not None:
+        doc.policy_category = payload.policyCategory.strip()
     if payload.ruleReference is not None:
         doc.rule_reference = payload.ruleReference.strip()
     if payload.issuingAuthority is not None:
@@ -388,6 +412,14 @@ def update_knowledge_metadata(
         doc.expiry_date = payload.expiryDate
     if payload.owner is not None:
         doc.owner = payload.owner.strip()
+    if payload.minValueCr is not None:
+        doc.min_value_cr = payload.minValueCr
+    if payload.maxValueCr is not None:
+        doc.max_value_cr = payload.maxValueCr
+    if payload.supersedesPolicyRef is not None:
+        doc.supersedes_policy_ref = payload.supersedesPolicyRef.strip()
+    if payload.supersededByRef is not None:
+        doc.superseded_by_ref = payload.supersededByRef.strip()
     if payload.procurementCategories is not None:
         doc.procurement_categories_json = payload.procurementCategories
     if payload.keywords is not None:
@@ -425,12 +457,27 @@ def update_knowledge_applicability(
     doc.applicability_json = {
         'applicableEntity': payload.applicableEntity,
         'procurementMethod': payload.procurementMethod,
+        'minValueCr': payload.minValueCr,
+        'maxValueCr': payload.maxValueCr,
         'applicableConditions': payload.applicableConditions,
+        'applicabilityRules': payload.applicabilityRules,
         'exemptionsOrExclusions': payload.exemptionsOrExclusions,
         'relatedRules': payload.relatedRules,
         'supersededRules': payload.supersededRules,
+        'supersedesPolicyRef': payload.supersedesPolicyRef or doc.supersedes_policy_ref,
+        'supersededByRef': payload.supersededByRef or doc.superseded_by_ref,
         'applicabilityStatus': payload.applicabilityStatus,
     }
+    if payload.minValueCr is not None:
+        doc.min_value_cr = payload.minValueCr
+    if payload.maxValueCr is not None:
+        doc.max_value_cr = payload.maxValueCr
+    if payload.supersedesPolicyRef is not None:
+        doc.supersedes_policy_ref = payload.supersedesPolicyRef
+    if payload.supersededByRef is not None:
+        doc.superseded_by_ref = payload.supersededByRef
+    if payload.expiryDate:
+        doc.expiry_date = payload.expiryDate
     if payload.department:
         doc.department = payload.department
     if payload.jurisdiction:
@@ -624,13 +671,13 @@ def review_knowledge_document(
 ):
     doc = _load_kb_doc(db, kb_id)
     dept_id = _check_kb_dept_access(db, ctx, doc)
-    action_needed = 'delete' if payload.decision == 'Retired' else 'approve'
+    action_needed = 'delete' if payload.decision in ('Retired', 'Superseded', 'Archived', 'Expired') else 'approve'
     require_permission(db, ctx, 'kb-library', action_needed, department_id=None if doc.department == 'All Departments' else dept_id, resource_ref=doc.rule_reference)
 
     prev = doc.approval_status
     doc.approval_status = payload.decision
     doc.last_updated = _now_label()
-    if payload.decision == 'Retired':
+    if payload.decision in ('Retired', 'Superseded', 'Archived', 'Expired'):
         app_map = dict(doc.applicability_json or {})
         app_map['applicabilityStatus'] = 'Not Applicable'
         doc.applicability_json = app_map

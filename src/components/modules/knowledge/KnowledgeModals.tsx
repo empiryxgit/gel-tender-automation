@@ -12,9 +12,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { useAppState } from '../../../context/AppStateContext';
-import { DocumentFormat, KnowledgeDocType, KnowledgeDocument } from '../../../types';
+import { DocumentFormat, KnowledgeDocType, KnowledgeDocument, PolicyCategory } from '../../../types';
 import { Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
-import { KB_DOC_TYPES, suggestNextVersion } from './knowledgeHelpers';
+import { KB_DOC_TYPES, POLICY_CATEGORIES, suggestNextVersion } from './knowledgeHelpers';
 
 export const PolicyRulesGuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => (
   <Modal
@@ -160,14 +160,21 @@ export const UploadKnowledgeModal: React.FC<{
   const { accessibleDepartments, effectiveUser, addKnowledgeDoc, notify } = useAppState();
 
   const [name, setName] = useState('');
-  const [docType, setDocType] = useState<KnowledgeDocType>('Procurement Rule');
-  const [ruleReference, setRuleReference] = useState('GEL-CIR-2026-24');
+  const [docType, setDocType] = useState<KnowledgeDocType>('Global Procurement Policies');
+  const [policyCategory, setPolicyCategory] = useState<PolicyCategory>('Global Procurement Policies');
+  const [ruleReference, setRuleReference] = useState('GEL-POL-2026-24');
   const [issuingAuthority, setIssuingAuthority] = useState('Gujarat Energy Limited — Corporate Contracts');
-  const [jurisdiction, setJurisdiction] = useState('Corporate / Gujarat');
+  const [jurisdiction, setJurisdiction] = useState('Gujarat State');
   const [department, setDepartment] = useState(
     effectiveUser.orgWideAccess ? 'All Departments' : accessibleDepartments[0]?.name ?? 'All Departments',
   );
-  const [categoriesText, setCategoriesText] = useState('Electrical Works, Grid Substations');
+  const [categoriesText, setCategoriesText] = useState('All');
+  const [procurementMethod, setProcurementMethod] = useState('All Methods');
+  const [minValueCr, setMinValueCr] = useState('');
+  const [maxValueCr, setMaxValueCr] = useState('');
+  const [supersedesPolicyRef, setSupersedesPolicyRef] = useState('');
+  const [applicableConditions, setApplicableConditions] = useState('');
+  const [exemptionsOrExclusions, setExemptionsOrExclusions] = useState('');
   const [effectiveDate, setEffectiveDate] = useState('2026-12-18');
   const [expiryDate, setExpiryDate] = useState('2028-12-17');
   const [version, setVersion] = useState('v1.0');
@@ -220,14 +227,21 @@ export const UploadKnowledgeModal: React.FC<{
     const createdId = addKnowledgeDoc({
       name: name.trim(),
       docType,
+      policyCategory,
       ruleReference: ruleReference.trim(),
       issuingAuthority: issuingAuthority.trim() || 'Gujarat Energy Limited',
-      jurisdiction: jurisdiction.trim() || 'Corporate / Gujarat',
+      jurisdiction: jurisdiction.trim() || 'Gujarat State',
       department,
       procurementCategories: categoriesText
         .split(',')
         .map((c) => c.trim())
         .filter(Boolean),
+      procurementMethod: procurementMethod.trim() || 'All Methods',
+      minValueCr: minValueCr.trim() ? Number(minValueCr) : null,
+      maxValueCr: maxValueCr.trim() ? Number(maxValueCr) : null,
+      supersedesPolicyRef: supersedesPolicyRef.trim(),
+      applicableConditions: applicableConditions.trim(),
+      exemptionsOrExclusions: exemptionsOrExclusions.trim(),
       effectiveDate,
       expiryDate,
       version: version.trim() || 'v1.0',
@@ -292,11 +306,19 @@ export const UploadKnowledgeModal: React.FC<{
             />
           </div>
           <div>
-            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Document Category *</label>
-            <select className="select" value={docType} onChange={(e) => setDocType(e.target.value as KnowledgeDocType)}>
-              {KB_DOC_TYPES.map((dt) => (
-                <option key={dt} value={dt}>
-                  {dt}
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Policy Category *</label>
+            <select
+              className="select"
+              value={policyCategory}
+              onChange={(e) => {
+                const pc = e.target.value as PolicyCategory;
+                setPolicyCategory(pc);
+                setDocType(pc);
+              }}
+            >
+              {POLICY_CATEGORIES.map((pc) => (
+                <option key={pc} value={pc}>
+                  {pc}
                 </option>
               ))}
             </select>
@@ -341,6 +363,38 @@ export const UploadKnowledgeModal: React.FC<{
           <div>
             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Document Owner</label>
             <input className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Procurement Method</label>
+            <select className="select" value={procurementMethod} onChange={(e) => setProcurementMethod(e.target.value)}>
+              <option value="All Methods">All Methods</option>
+              <option value="Open e-Tender">Open e-Tender</option>
+              <option value="Limited Tender">Limited Tender</option>
+              <option value="Single Source / Proprietary">Single Source / Proprietary</option>
+            </select>
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Supersedes Previous Policy Ref</label>
+            <input className="input" placeholder="e.g., GEL-OLD-IT-2022" value={supersedesPolicyRef} onChange={(e) => setSupersedesPolicyRef(e.target.value)} />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Minimum Value Threshold (INR Cr)</label>
+            <input className="input" type="number" step="0.1" placeholder="Optional (e.g. 5.0)" value={minValueCr} onChange={(e) => setMinValueCr(e.target.value)} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Maximum Value Cap (INR Cr)</label>
+            <input className="input" type="number" step="0.1" placeholder="Optional (e.g. 50.0)" value={maxValueCr} onChange={(e) => setMaxValueCr(e.target.value)} />
+          </div>
+
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Applicable Conditions</label>
+            <input className="input" placeholder="e.g., Applies strictly to Civil Works tenders >= INR 5.00 Cr" value={applicableConditions} onChange={(e) => setApplicableConditions(e.target.value)} />
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Exemptions / Exclusions</label>
+            <input className="input" placeholder="e.g., Excludes IT software or approved OEM PAC" value={exemptionsOrExclusions} onChange={(e) => setExemptionsOrExclusions(e.target.value)} />
           </div>
 
           <div className="grid-3" style={{ gridColumn: '1 / -1', gap: 10 }}>
@@ -673,17 +727,17 @@ export const UploadKnowledgeVersionModal: React.FC<{
 
 export const ReviewDecisionModal: React.FC<{
   doc: KnowledgeDocument | null;
-  initialDecision?: 'Approved' | 'Rejected' | 'Clarification Requested';
+  initialDecision?: 'Approved' | 'Active' | 'Rejected' | 'Clarification Requested' | 'Superseded' | 'Expired' | 'Archived';
   onClose: () => void;
-}> = ({ doc, initialDecision = 'Approved', onClose }) => {
+}> = ({ doc, initialDecision = 'Active', onClose }) => {
   const { reviewKnowledgeDoc, notify } = useAppState();
-  const [decision, setDecision] = useState<'Approved' | 'Rejected' | 'Clarification Requested'>(initialDecision);
+  const [decision, setDecision] = useState<'Approved' | 'Active' | 'Rejected' | 'Clarification Requested' | 'Superseded' | 'Expired' | 'Archived'>(initialDecision);
   const [comments, setComments] = useState('');
 
   useEffect(() => {
     setDecision(initialDecision);
     setComments(
-      initialDecision === 'Approved'
+      initialDecision === 'Approved' || initialDecision === 'Active'
         ? 'Verified applicability, rule reference, and version alignment. Approved for authoritative compliance use.'
         : '',
     );
@@ -692,8 +746,8 @@ export const ReviewDecisionModal: React.FC<{
   if (!doc) return null;
 
   const handleSubmit = () => {
-    if (decision !== 'Approved' && !comments.trim()) {
-      notify('Please provide reviewer comments explaining the rejection or clarification request.', 'warning');
+    if (decision !== 'Approved' && decision !== 'Active' && !comments.trim()) {
+      notify('Please provide reviewer comments explaining this lifecycle decision.', 'warning');
       return;
     }
     const ok = reviewKnowledgeDoc(doc.id, decision, comments);
@@ -731,19 +785,19 @@ export const ReviewDecisionModal: React.FC<{
         <div>
           <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Reviewer Action</label>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {(['Approved', 'Clarification Requested', 'Rejected'] as const).map((opt) => (
+            {(['Active', 'Approved', 'Clarification Requested', 'Rejected', 'Superseded', 'Expired', 'Archived'] as const).map((opt) => (
               <button
                 key={opt}
                 type="button"
                 className={`btn btn-sm ${decision === opt ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => {
                   setDecision(opt);
-                  if (opt === 'Approved' && !comments) {
-                    setComments('Verified applicability and clause integrity. Approved as authoritative source.');
+                  if ((opt === 'Approved' || opt === 'Active') && !comments) {
+                    setComments('Verified applicability and clause integrity. Activated as authoritative policy.');
                   }
                 }}
               >
-                {opt === 'Clarification Requested' ? 'Request Clarification' : opt === 'Approved' ? 'Approve' : 'Reject'}
+                {opt === 'Clarification Requested' ? 'Request Clarification' : opt}
               </button>
             ))}
           </div>

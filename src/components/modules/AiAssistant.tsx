@@ -96,7 +96,7 @@ export const AiAssistant: React.FC = () => {
       sender: 'assistant',
       timestamp: 'Ready',
       isSimulated: !ragReady,
-      text: `Hello **${effectiveUser.name}**. Welcome to **Urja Samvaad** under **GEL Urja Sahayak**.\n\nSelect a tender, document context, and optional version filter, then submit your compliance question. Answers require active **Neon PostgreSQL (pgvector)** and **Azure OpenAI** credentials and enforce all 9 security, approval, and citation guardrails.`,
+      text: `Hello **${effectiveUser.name}**. Welcome to **Urja Samvaad** under **GEL Urja Sahayak**.\n\nSelect a tender, document context, and optional version filter, then submit your compliance question. Answers are strictly grounded in approved documents and enforce all 9 security, approval, and citation guardrails.`,
       citations: [],
     },
   ]);
@@ -236,22 +236,22 @@ export const AiAssistant: React.FC = () => {
             Your intelligent conversation assistant for procurement, tender compliance and knowledge management.
           </p>
         </div>
-        <ToneBadge tone={ragReady ? 'green' : 'red'}>
+        <ToneBadge tone={ragReady ? 'green' : 'orange'}>
           {ragReady
-            ? 'GEL Urja Sahayak · Neon pgvector + Azure OpenAI Active'
-            : 'GEL Urja Sahayak · RAG Inactive (Credentials Not Configured)'}
+            ? 'Urja Samvaad · Knowledge Search Active'
+            : 'Urja Samvaad · Knowledge Search Pending Configuration'}
         </ToneBadge>
       </div>
 
-      {/* Explicit RAG / pgvector / Azure OpenAI Status Banner */}
+      {/* RAG Status Notice */}
       {!ragReady ? (
         <div
           style={{
             padding: '12px 16px',
             borderRadius: 10,
-            background: 'var(--gel-red-light)',
-            border: '1px solid #F3B3B4',
-            color: 'var(--gel-red-dark)',
+            background: 'var(--gel-orange-light)',
+            border: '1px solid #F3D1AE',
+            color: 'var(--gel-orange-dark)',
             fontSize: 12.5,
             display: 'flex',
             alignItems: 'flex-start',
@@ -260,18 +260,13 @@ export const AiAssistant: React.FC = () => {
         >
           <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <strong>RAG Integration Not Active:</strong> Neon PostgreSQL (`pgvector`) and/or Azure OpenAI credentials are not configured in `backend/.env`. Requests are blocked at the credential gate (`HTTP 503`) rather than displaying fabricated AI answers; RBAC, Department Isolation, and Prompt Injection Guardrails remain actively enforced.
-            {integrationStatus?.missing_rag_credentials && integrationStatus.missing_rag_credentials.length > 0 && (
-              <div style={{ marginTop: 4 }}>
-                <strong>Missing Configuration:</strong> {integrationStatus.missing_rag_credentials.join(' · ')}
-              </div>
-            )}
+            <strong>AI Search Not Yet Enabled:</strong> Conversational retrieval and generative responses are not enabled in this environment yet. Role permissions, Department Isolation, and Security Guardrails remain actively enforced.
           </div>
         </div>
       ) : (
         <div className="demo-banner" style={{ background: 'var(--gel-green-light)', borderColor: '#B6DFC3', color: 'var(--gel-green-dark)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Database size={14} /> <strong>Neon pgvector &amp; Azure OpenAI Connected</strong> · Indexed Chunks: {chunkCount?.currentVersionChunks ?? 0} current / {chunkCount?.totalChunks ?? 0} total
+            <Database size={14} /> <strong>Indexed Knowledge Base Active</strong> · Indexed Chunks: {chunkCount?.currentVersionChunks ?? 0} current / {chunkCount?.totalChunks ?? 0} total
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <ShieldCheck size={14} /> 9 AI Guardrails Active
@@ -611,8 +606,8 @@ export const AiAssistant: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8 }}>
                 <Info size={13} />{' '}
                 {ragReady
-                  ? 'Connected to Neon pgvector & Azure OpenAI with permission-filtered retrieval and citation guardrails.'
-                  : 'RAG execution requires live Neon PostgreSQL (pgvector) & Azure OpenAI credentials — unconfigured queries return HTTP 503.'}
+                  ? 'Permission-filtered document retrieval and citation guardrails active.'
+                  : 'AI knowledge search is currently pending environment configuration.'}
               </div>
               {canDo('ai-chat', 'create') && (
                 <form

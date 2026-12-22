@@ -1,16 +1,33 @@
-import { KnowledgeDocType, KnowledgeDocument } from '../../../types';
+import { KnowledgeDocType, KnowledgeDocument, PolicyCategory } from '../../../types';
 
-export type KbCategoryTab = 'ALL' | 'Procurement Rule' | 'Policies & Circulars' | 'Templates' | 'Checklists';
+export type KbCategoryTab = 'ALL' | PolicyCategory;
+
+export const POLICY_CATEGORIES: PolicyCategory[] = [
+  'Global Procurement Policies',
+  'Category-Specific Policies',
+  'Department-Specific Policies',
+  'Statutory and Regulatory Rules',
+  'Internal GEL Policies',
+  'Procurement Templates and Checklists',
+];
 
 export const KB_CATEGORY_TABS: { id: KbCategoryTab; label: string }[] = [
-  { id: 'ALL', label: 'All Documents' },
-  { id: 'Procurement Rule', label: 'Procurement Rules' },
-  { id: 'Policies & Circulars', label: 'Policies & Circulars' },
-  { id: 'Templates', label: 'Templates' },
-  { id: 'Checklists', label: 'Checklists' },
+  { id: 'ALL', label: 'All Policies' },
+  { id: 'Global Procurement Policies', label: 'Global Procurement' },
+  { id: 'Category-Specific Policies', label: 'Category-Specific' },
+  { id: 'Department-Specific Policies', label: 'Department-Specific' },
+  { id: 'Statutory and Regulatory Rules', label: 'Statutory & Regulatory' },
+  { id: 'Internal GEL Policies', label: 'Internal GEL' },
+  { id: 'Procurement Templates and Checklists', label: 'Templates & Checklists' },
 ];
 
 export const KB_DOC_TYPES: KnowledgeDocType[] = [
+  'Global Procurement Policies',
+  'Category-Specific Policies',
+  'Department-Specific Policies',
+  'Statutory and Regulatory Rules',
+  'Internal GEL Policies',
+  'Procurement Templates and Checklists',
   'Procurement Rule',
   'Government Circular',
   'Internal Policy',
@@ -21,18 +38,23 @@ export const KB_DOC_TYPES: KnowledgeDocType[] = [
 
 export const PROTOTYPE_BASELINE_DATE = '2026-12-18';
 
-export function matchesKbCategory(docType: KnowledgeDocType, category: KbCategoryTab): boolean {
+export function resolveDocPolicyCategory(doc: KnowledgeDocument): PolicyCategory {
+  if (doc.policyCategory && (POLICY_CATEGORIES as string[]).includes(doc.policyCategory)) {
+    return doc.policyCategory as PolicyCategory;
+  }
+  const dt = doc.docType;
+  if ((POLICY_CATEGORIES as string[]).includes(dt)) return dt as PolicyCategory;
+  if (dt === 'Standard Tender Template' || dt === 'Approved Checklist') {
+    return 'Procurement Templates and Checklists';
+  }
+  if (dt === 'Government Circular') return 'Statutory and Regulatory Rules';
+  if (dt === 'Internal Policy') return 'Internal GEL Policies';
+  return 'Global Procurement Policies';
+}
+
+export function matchesKbCategory(doc: KnowledgeDocument, category: string): boolean {
   if (category === 'ALL') return true;
-  if (category === 'Procurement Rule') {
-    return docType === 'Procurement Rule' || docType === 'Amendment / Notification';
-  }
-  if (category === 'Policies & Circulars') {
-    return docType === 'Internal Policy' || docType === 'Government Circular';
-  }
-  if (category === 'Templates') {
-    return docType === 'Standard Tender Template';
-  }
-  return docType === 'Approved Checklist';
+  return resolveDocPolicyCategory(doc) === category || doc.docType === category;
 }
 
 export function getExpiryBucket(expiryDate: string): 'Expiring Soon' | 'Active (>90d)' | 'Expired' {
@@ -51,21 +73,25 @@ export function getExpiryBucket(expiryDate: string): 'Expiring Soon' | 'Active (
 export function getVersionStatusBucket(
   doc: KnowledgeDocument,
 ): 'Current Approved' | 'Under Review / Pending' | 'Superseded / Retired' {
-  if (doc.approvalStatus === 'Approved') return 'Current Approved';
-  if (doc.approvalStatus === 'Retired' || doc.approvalStatus === 'Rejected') return 'Superseded / Retired';
+  if (doc.approvalStatus === 'Approved' || doc.approvalStatus === 'Active') return 'Current Approved';
+  if (['Retired', 'Rejected', 'Superseded', 'Expired', 'Archived'].includes(doc.approvalStatus)) {
+    return 'Superseded / Retired';
+  }
   return 'Under Review / Pending';
 }
 
 export function isPendingApprovalDoc(doc: KnowledgeDocument): boolean {
-  return ['Uploaded', 'Processing', 'Under Review', 'Clarification Requested', 'Draft'].includes(doc.approvalStatus);
+  return ['Uploaded', 'Processing', 'Submitted for Review', 'Under Review', 'Clarification Requested'].includes(
+    doc.approvalStatus,
+  );
 }
 
 export function isReviewOrExpiringDoc(doc: KnowledgeDocument): boolean {
   const bucket = getExpiryBucket(doc.expiryDate);
   return (
-    doc.approvalStatus === 'Under Review' ||
-    doc.approvalStatus === 'Clarification Requested' ||
-    (doc.approvalStatus !== 'Retired' && (bucket === 'Expiring Soon' || bucket === 'Expired'))
+    ['Submitted for Review', 'Under Review', 'Clarification Requested'].includes(doc.approvalStatus) ||
+    (!['Retired', 'Superseded', 'Expired', 'Archived'].includes(doc.approvalStatus) &&
+      (bucket === 'Expiring Soon' || bucket === 'Expired'))
   );
 }
 

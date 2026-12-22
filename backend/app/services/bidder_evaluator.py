@@ -12,6 +12,8 @@ from app.models import (
     BidderSubmissionModel,
     DocumentExtractionModel,
     TenderModel,
+    TenderPolicyMappingModel,
+    TenderSpecificConditionModel,
 )
 
 THIRTEEN_CRITERIA_NAMES: list[str] = [
@@ -61,16 +63,53 @@ def _excerpt(text: str, pos: int = 0, radius: int = 190) -> str:
 
 def build_tender_requirement_matrix(db: Session, tender: TenderModel) -> list[dict[str, Any]]:
     """
-    Constructs the 13 standardized bidder compliance requirements calibrated to an existing tender.
+    Constructs the bidder compliance requirements calibrated strictly to THIS tender's
+    confirmed Applicable policies and extracted Tender-Specific Conditions (never all KB rules).
     """
-    is_rpd = '369047' in tender.reference_no or 'rpd' in tender.title.lower() or 'rpd' in tender.category.lower()
+    applicable_maps = (
+        db.query(TenderPolicyMappingModel)
+        .filter(
+            TenderPolicyMappingModel.tender_id == tender.id,
+            TenderPolicyMappingModel.applicability_status == 'Applicable',
+        )
+        .all()
+    )
+    tender_conditions = (
+        db.query(TenderSpecificConditionModel)
+        .filter(TenderSpecificConditionModel.tender_id == tender.id)
+        .all()
+    )
+    cond_by_cat = {c.category: c for c in tender_conditions}
+
+    def _find_policy_ref(keywords: list[str], fallback: str = 'Tender Terms Only') -> str:
+        for m in applicable_maps:
+            hay = f'{m.policy_name} {m.policy_reference} {m.policy_category}'.lower()
+            if any(k in hay for k in keywords):
+                return f'{m.policy_reference} ({m.policy_version})'
+        return fallback
+
+    t_cat = (tender.procurement_category or tender.category or '').lower()
+    is_civil = 'civil' in t_cat
+    is_it = 'it' in t_cat or 'cloud' in t_cat or 'software' in t_cat
     min_turnover_cr = round(max(1.0, tender.estimated_value_cr * 0.5), 2)
     docs_count = len(tender.documents) if hasattr(tender, 'documents') else 0
+
+    turn_cond = cond_by_cat.get('Annual Turnover')
+    exp_cond = cond_by_cat.get('Project Experience')
+    cert_cond = cond_by_cat.get('Certifications')
+    emd_cond = cond_by_cat.get('EMD / Bid Security')
+    deliv_cond = cond_by_cat.get('Delivery Timeline')
+
+    global_pol = _find_policy_ref(['global', 'transparency', 'bqc', 'checklist'])
+    cat_pol = _find_policy_ref(['civil', 'it', 'cyber', 'special', 'category'])
+    stat_pol = _find_policy_ref(['bank', 'emd', 'gog', 'statutory'], 'Statutory Compliance')
+    conflict_pol = _find_policy_ref(['conflict', 'integrity'], 'Integrity / Form F-4')
 
     return [
         {
             'criterionName': 'Company Registration',
             'tenderClause': 'ITB Cl.2.1 / BQC General',
+            'applicablePolicyRef': global_pol,
             'requirement': 'Valid Certificate of Incorporation (CIN), Partnership Deed, or LLP Registration demonstrating legal entity status.',
             'expectedEvidence': 'COI / ROC Incorporation Certificate / MSME Registration',
             'mandatory': True,
@@ -78,64 +117,104 @@ def build_tender_requirement_matrix(db: Session, tender: TenderModel) -> list[di
         {
             'criterionName': 'Authorized Signatory',
             'tenderClause': 'Section VI Form F-1 & POA',
+            'applicablePolicyRef': global_pol,
             'requirement': 'Board Resolution / Power of Attorney authorizing DSC signatory signing the n-Procure bid submission.',
             'expectedEvidence': 'Power of Attorney / Board Resolution + Form F-1 Signed',
             'mandatory': True,
         },
         {
             'criterionName': 'Financial Turnover',
-            'tenderClause': 'BQC Financial Eligibility',
-            'requirement': f'Minimum annual audited financial turnover >= INR {min_turnover_cr:.2f} Cr in preceding 3 audited financial years.',
+            'tenderClause': turn_cond.clause_reference if turn_cond else 'BQC Financial Eligibility',
+            'applicablePolicyRef': global_pol,
+            'requirement': (
+                turn_cond.requirement_description
+                if turn_cond
+                else f'Minimum annual audited financial turnover >= INR {min_turnover_cr:.2f} Cr in preceding 3 audited financial years.'
+            ),
             'expectedEvidence': 'CA-Certified Annual Turnover & Audited Balance Sheets (Last 3 FYs)',
             'mandatory': True,
             'thresholdCr': min_turnover_cr,
         },
         {
             'criterionName': 'Similar Experience',
-            'tenderClause': 'BQC Cl.2 (Annx-4 / Note 9)' if is_rpd else 'BQC Cl.2 Note 2(i) (Annx-5)',
+            'tenderClause': exp_cond.clause_reference if exp_cond else 'BQC Similar Experience',
+            'applicablePolicyRef': cat_pol,
             'requirement': (
-                'Commercial RPD meter supply (>=43 / >=27 / >=22 Nos. G16–G650; Trial/PoC excluded per Note 9) in last 7 years.'
-                if is_rpd
-                else f'Similar commercial supply experience matching {tender.category} within past 7 years with PO & Completion Certificates.'
+                exp_cond.requirement_description
+                if exp_cond
+                else (
+                    'Prior heavy civil foundation, structural RCC & pipeline civil works completion certificates in last 7 years.'
+                    if is_civil
+                    else (
+                        'Prior enterprise cloud deployment, SOC monitoring & IT managed services SLA execution in last 5 years.'
+                        if is_it
+                        else f'Similar commercial execution matching {tender.procurement_category or tender.category} within past 7 years with PO & Completion Certificates.'
+                    )
+                )
             ),
-            'expectedEvidence': 'Purchase Orders + Customer Execution / Completion Certificates',
+            'expectedEvidence': 'Purchase Orders / Work Orders + Client Completion Certificates',
             'mandatory': True,
         },
         {
             'criterionName': 'Technical Qualifications',
-            'tenderClause': 'BQC Cl.1 (Annx-1A / 1B)',
-            'requirement': 'OEM manufacturing capability declaration (Annexure-1A) or Authorized Service Provider / Channel Partner authorization (Annexure-1B).',
-            'expectedEvidence': 'OEM Authorization Letter / Factory Manufacturing License',
+            'tenderClause': deliv_cond.clause_reference if deliv_cond else 'BQC Cl.1 Technical Capability',
+            'applicablePolicyRef': cat_pol,
+            'requirement': (
+                'Class-A Civil Contractor registration, structural safety engineer credentials, and machinery deployment plan.'
+                if is_civil
+                else (
+                    'OEM / Cloud Partner authorization, dedicated L1/L2/L3 cybersecurity staffing, and SLA delivery capability.'
+                    if is_it
+                    else f'OEM / Prime Contractor technical qualification matching {tender.procurement_category or tender.category}.'
+                )
+            ),
+            'expectedEvidence': 'Technical Capability Matrix & Qualification Certificates',
             'mandatory': True,
         },
         {
             'criterionName': 'Certifications',
-            'tenderClause': 'BQC Cl.3–4 / TS Standards',
+            'tenderClause': cert_cond.clause_reference if cert_cond else 'BQC Certifications',
+            'applicablePolicyRef': cat_pol,
             'requirement': (
-                'ISO 9001, EN 12480 / MID 2014/32/EU Module B & D certificates, and Indian Legal Metrology / NABL calibration accreditation.'
-                if is_rpd
-                else 'Applicable ISO 9001, EN 1359 / EN 17526 / MID Module B+D type test certificates, and Indian W&M model approval.'
+                cert_cond.requirement_description
+                if cert_cond
+                else (
+                    'ISO 9001, ISO 45001 Occupational Health & Safety, and NABL Material Testing Lab accreditation (IT security certifications excluded).'
+                    if is_civil
+                    else (
+                        'ISO 27001 Information Security, SOC 2 Type II, CERT-In empaneled audit compliance, and ISO 9001 (Civil works codes excluded).'
+                        if is_it
+                        else 'Applicable statutory and quality certifications specified in tender BQC.'
+                    )
+                )
             ),
-            'expectedEvidence': 'Type-Test / Accredited Lab / Statutory Approval Certificates',
+            'expectedEvidence': 'Valid Accredited Certification Copies',
             'mandatory': True,
         },
         {
             'criterionName': 'GST & Statutory Documents',
             'tenderClause': 'ITB Statutory Compliance',
+            'applicablePolicyRef': stat_pol,
             'requirement': 'Valid GSTIN Registration Certificate, PAN Card, and PF / ESIC registration copies where applicable.',
             'expectedEvidence': 'GSTIN Certificate + PAN + PF/ESIC Proof',
             'mandatory': True,
         },
         {
             'criterionName': 'EMD / Bid Security',
-            'tenderClause': 'ITB EMD / GoG FD GR 01/04/2026',
-            'requirement': 'Valid EMD Bank Guarantee / DD issued by an approved bank under GoG FD GR 01/04/2026, or valid MSE/Udyam exemption certificate.',
-            'expectedEvidence': 'Approved Bank BG / DD Receipt or MSE Exemption Certificate',
+            'tenderClause': emd_cond.clause_reference if emd_cond else 'ITB EMD / GoG FD Approved Banks',
+            'applicablePolicyRef': stat_pol,
+            'requirement': (
+                emd_cond.requirement_description
+                if emd_cond
+                else 'Valid EMD Bank Guarantee / DD issued by an approved bank under GoG FD GR, or authorized MSE exemption proof.'
+            ),
+            'expectedEvidence': 'Approved Bank BG / DD Receipt or Exemption Approval',
             'mandatory': True,
         },
         {
             'criterionName': 'Declarations',
             'tenderClause': 'Section VI Form F-2 & F-3',
+            'applicablePolicyRef': global_pol,
             'requirement': 'Signed Unconditional Acceptance & Zero-Deviation Undertaking (Form F-2) and Litigation / Non-Blacklisting Declaration (Form F-3).',
             'expectedEvidence': 'Form F-2 + Form F-3 Declarations',
             'mandatory': True,
@@ -143,6 +222,7 @@ def build_tender_requirement_matrix(db: Session, tender: TenderModel) -> list[di
         {
             'criterionName': 'Conflict of Interest',
             'tenderClause': 'Section VI Form F-4',
+            'applicablePolicyRef': conflict_pol,
             'requirement': 'Signed Conflict of Interest & Integrity Disclosure confirming no common ownership/collusion with competing bidders.',
             'expectedEvidence': 'Form F-4 Conflict of Interest Undertaking',
             'mandatory': True,
@@ -150,13 +230,15 @@ def build_tender_requirement_matrix(db: Session, tender: TenderModel) -> list[di
         {
             'criterionName': 'Technical Specifications',
             'tenderClause': 'Section II-B TS / SOW',
-            'requirement': f'Compliance with technical scope, materials, accuracy/safety tolerances across {docs_count} tender document(s).',
-            'expectedEvidence': 'Signed Technical Data Sheet & Compliance Matrix',
+            'applicablePolicyRef': cat_pol,
+            'requirement': f'Compliance with technical scope, materials/SLAs, and safety tolerances across {docs_count} tender document(s).',
+            'expectedEvidence': 'Signed Technical Compliance Matrix',
             'mandatory': True,
         },
         {
             'criterionName': 'Deviations',
             'tenderClause': 'ITB Cl.10.1 Zero Deviation',
+            'applicablePolicyRef': global_pol,
             'requirement': 'Explicit "Nil Technical/Commercial Deviation" confirmation; any requested deviations listed for human committee review.',
             'expectedEvidence': 'Deviation Sheet / Nil Deviation Statement',
             'mandatory': True,
@@ -164,6 +246,7 @@ def build_tender_requirement_matrix(db: Session, tender: TenderModel) -> list[di
         {
             'criterionName': 'JV / Consortium Conditions',
             'tenderClause': 'ITB JV / Consortium Eligibility',
+            'applicablePolicyRef': global_pol,
             'requirement': 'Notarized JV/Consortium Agreement & Lead Member POA if bidding as consortium; Not Applicable if solo entity.',
             'expectedEvidence': 'JV Agreement (or Solo Bidder Declaration)',
             'mandatory': False,
@@ -297,6 +380,7 @@ def evaluate_bidder_submission(
         mapped_results.append({
             'criterionName': name,
             'requirement': req['requirement'],
+            'applicablePolicyRef': req.get('applicablePolicyRef', ''),
             'tenderClause': req['tenderClause'],
             'submittedInfo': submitted_info,
             'extractedValue': extracted_val,
@@ -439,6 +523,7 @@ def evaluate_bidder_submission(
             bidder_id=bidder.id,
             criterion_name=item['criterionName'],
             requirement=item['requirement'],
+            applicable_policy_ref=item.get('applicablePolicyRef', ''),
             tender_clause=item['tenderClause'],
             submitted_info=item['submittedInfo'],
             extracted_value=item['extractedValue'],

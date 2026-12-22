@@ -147,14 +147,145 @@ export interface TenderActivityItem {
   detail: string;
 }
 
+export type TenderProcurementCategory =
+  | 'Civil Works'
+  | 'IT Services'
+  | 'Special Procurement'
+  | 'Electrical & Metering'
+  | 'Mechanical'
+  | 'General';
+
+export type TenderProcurementType = 'Works' | 'Services' | 'Goods' | 'Consultancy';
+export type TenderProcurementMethod =
+  | 'Open e-Tender'
+  | 'Limited Tender'
+  | 'Single Source / Proprietary'
+  | 'Rate Contract';
+
+export interface TenderClassification {
+  procurementCategory: TenderProcurementCategory | string;
+  procurementType: TenderProcurementType | string;
+  procurementMethod: TenderProcurementMethod | string;
+  estimatedValueCr: number;
+  publicationDate: string;
+  closingDate: string;
+  locationJurisdiction: string;
+  specialConditionsText: string;
+  classificationConfirmed: boolean;
+}
+
+export type PolicyApplicabilityStatus =
+  | 'Applicable'
+  | 'Not Applicable'
+  | 'Requires Confirmation'
+  | 'Overridden / Superseded';
+
+export interface TenderPolicyMapping {
+  id: string;
+  tenderId: string;
+  policyId: string;
+  policyName: string;
+  policyCategory: PolicyCategory | string;
+  policyReference: string;
+  policyVersion: string;
+  applicabilityStatus: PolicyApplicabilityStatus;
+  systemSuggestedStatus: PolicyApplicabilityStatus;
+  reason: string;
+  matchedConditions: string[];
+  failedConditions: string[];
+  overrideReference?: string;
+  lastReviewedBy?: string;
+  lastReviewedAt?: string;
+  reviewerComments?: string;
+}
+
+export type TenderConditionCategory =
+  | 'Annual Turnover'
+  | 'Project Experience'
+  | 'Technical Qualification'
+  | 'Certifications'
+  | 'EMD / Bid Security'
+  | 'Delivery Timeline'
+  | 'Technical Specifications'
+  | 'Eligibility'
+  | 'Declarations';
+
+export type ConditionVerificationStatus =
+  | 'Extracted (Pending Verify)'
+  | 'Verified'
+  | 'Clarification Required'
+  | 'Exception Flagged';
+
+export interface TenderSpecificCondition {
+  id: string;
+  tenderId: string;
+  requirementDescription: string;
+  clauseReference: string;
+  pageNumber: number;
+  category: TenderConditionCategory | string;
+  extractedValue: string;
+  evidence: string;
+  sourceDocName: string;
+  verificationStatus: ConditionVerificationStatus;
+  reviewerComments?: string;
+}
+
+export type PolicyConflictStatus =
+  | 'Requires Review'
+  | 'Assigned'
+  | 'Resolved - Policy Enforced'
+  | 'Resolved - Authorized Exception'
+  | 'Escalated';
+
+export interface PolicyConflict {
+  id: string;
+  tenderId: string;
+  conflictType: string;
+  policyId?: string | null;
+  policyName: string;
+  policyReference: string;
+  policySourceRef: string;
+  tenderClauseRef: string;
+  tenderSourceRef: string;
+  description: string;
+  severity: 'Critical' | 'Major';
+  status: PolicyConflictStatus;
+  assignedReviewer?: string;
+  resolutionJustification?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+}
+
+export interface PolicyDecisionAudit {
+  id: string;
+  tenderId: string;
+  policyId: string;
+  policyName: string;
+  userName: string;
+  userRole: string;
+  timestamp: string;
+  action: string;
+  previousStatus: string;
+  newStatus: string;
+  reason: string;
+}
+
 export interface Tender {
   id: string;
   referenceNo: string;
   title: string;
   departmentId: string;
   category: string;
+  procurementCategory?: string;
+  procurementType?: string;
+  procurementMethod?: string;
   estimatedValueCr: number;
+  publicationDate?: string;
   submissionDeadline: string;
+  locationJurisdiction?: string;
+  specialConditionsText?: string;
+  classificationConfirmed?: boolean;
+  analysisNeedsRevalidation?: boolean;
   documentStatus: TenderDocumentStatus;
   analysisStatus: TenderAnalysisStatus;
   assignedOfficer: string;
@@ -164,6 +295,10 @@ export interface Tender {
   comments: ReviewComment[];
   activityHistory: TenderActivityItem[];
   overdueReview: boolean;
+  policyMappings?: TenderPolicyMapping[];
+  tenderConditions?: TenderSpecificCondition[];
+  policyConflicts?: PolicyConflict[];
+  policyDecisionAudits?: PolicyDecisionAudit[];
 }
 
 export type ComplianceCategory =
@@ -212,6 +347,7 @@ export interface ComplianceFinding {
   explanation?: string;
   supportingEvidence: string;
   applicableRuleRef?: string;
+  applicablePolicyVersion?: string;
   applicableKbId?: string | null;
   suggestedCorrection: string;
   confidenceScore: number;
@@ -243,6 +379,7 @@ export interface BidderCriterionEvaluation {
   id: string;
   criterionName: string;
   requirement: string;
+  applicablePolicyRef?: string;
   tenderClause: string;
   submittedInfo: string;
   extractedValue?: string;
@@ -275,6 +412,7 @@ export interface BidderDocumentItem {
 export interface TenderRequirementItem {
   criterionName: string;
   tenderClause: string;
+  applicablePolicyRef?: string;
   requirement: string;
   expectedEvidence: string;
   mandatory: boolean;
@@ -301,7 +439,16 @@ export interface BidderSubmission {
   criteria: BidderCriterionEvaluation[];
 }
 
+export type PolicyCategory =
+  | 'Global Procurement Policies'
+  | 'Category-Specific Policies'
+  | 'Department-Specific Policies'
+  | 'Statutory and Regulatory Rules'
+  | 'Internal GEL Policies'
+  | 'Procurement Templates and Checklists';
+
 export type KnowledgeDocType =
+  | PolicyCategory
   | 'Procurement Rule'
   | 'Government Circular'
   | 'Internal Policy'
@@ -310,14 +457,27 @@ export type KnowledgeDocType =
   | 'Amendment / Notification';
 
 export type KnowledgeApprovalStatus =
+  | 'Draft'
+  | 'Submitted for Review'
+  | 'Approved'
+  | 'Active'
+  | 'Superseded'
+  | 'Expired'
+  | 'Archived'
   | 'Uploaded'
   | 'Processing'
   | 'Under Review'
-  | 'Approved'
   | 'Rejected'
   | 'Clarification Requested'
-  | 'Draft'
   | 'Retired';
+
+export interface PolicyApplicabilityRule {
+  id: string;
+  field: 'procurementCategory' | 'procurementMethod' | 'department' | 'estimatedValueCr' | 'jurisdiction' | 'entity' | 'specialCondition';
+  operator: 'equals' | 'in' | 'gte' | 'lte' | 'contains' | 'not_equals';
+  value: string;
+  label: string;
+}
 
 export type ApplicabilityState =
   | 'Applicable'
@@ -351,10 +511,16 @@ export interface KnowledgeApprovalEntry {
 export interface KnowledgeApplicability {
   applicableEntity: string;
   procurementMethod: string;
+  minValueCr?: number | null;
+  maxValueCr?: number | null;
+  locationJurisdiction?: string;
   applicableConditions: string;
+  applicabilityRules?: PolicyApplicabilityRule[];
   exemptionsOrExclusions: string;
   relatedRules: string[];
   supersededRules: string[];
+  supersedesPolicyRef?: string;
+  supersededByRef?: string;
   applicabilityStatus: ApplicabilityState;
 }
 
@@ -368,6 +534,7 @@ export interface KnowledgeDocument {
   id: string;
   name: string;
   docType: KnowledgeDocType;
+  policyCategory?: PolicyCategory | string;
   issuingAuthority: string;
   jurisdiction: string;
   department: string;
@@ -385,6 +552,10 @@ export interface KnowledgeDocument {
   keywords: string[];
   summary: string;
   applicability: KnowledgeApplicability;
+  minValueCr?: number | null;
+  maxValueCr?: number | null;
+  supersedesPolicyRef?: string;
+  supersededByRef?: string;
   samplePages: KnowledgeSamplePage[];
   versions: KnowledgeVersionEntry[];
   approvalHistory: KnowledgeApprovalEntry[];
@@ -661,4 +832,16 @@ export interface RunAnalysisResult {
   run: AnalysisRunRecord;
   findings: ComplianceFinding[];
   dimensionSummary: AnalysisDimensionCheck[];
+  policyPendingCount?: number;
+  pendingPolicyNames?: string[];
+  excludedPolicyNames?: string[];
+}
+
+export interface PolicyDashboardStats {
+  totalPolicies: number;
+  activePolicies: number;
+  draftPolicies: number;
+  pendingApprovalPolicies: number;
+  expiredOrSupersededPolicies: number;
+  requiringApplicabilityReview: number;
 }

@@ -33,27 +33,34 @@ import {
 } from '../services/simulationEngine';
 import {
   addFindingCommentApi,
+  addTenderConditionApi,
   addWorkflowTaskRemarkApi,
   assignTenderToDepartmentApi,
   commitBidderHumanDecisionApi,
   createWorkflowTaskApi,
+  decideTenderPolicyApi,
   deleteBidderApi,
   deleteTenderApi,
   deleteTenderDocApi,
   deleteWorkflowTaskApi,
   escalateDepartmentApi,
+  evaluateTenderPoliciesApi,
+  extractTenderConditionsApi,
   fetchAnalysisHistoryApi,
   fetchDashboardSummaryApi,
   fetchIntegrationStatus,
   fetchKnowledgeDocsFromApi,
+  fetchPolicyDashboardApi,
   fetchScopedBiddersApi,
   fetchScopedFindingsApi,
+  fetchTenderPoliciesApi,
   fetchTendersFromApi,
   fetchWorkflowAuditLogsApi,
   fetchWorkflowTasksApi,
   reassignWorkflowTaskApi,
   reevaluateBidderApi,
   registerTenderApi,
+  resolvePolicyConflictApi,
   reviewKnowledgeApi,
   runTenderAnalysisApi,
   submitKnowledgeApi,
@@ -62,6 +69,8 @@ import {
   updateFindingReviewApi,
   updateKnowledgeApplicabilityApi,
   updateKnowledgeMetadataApi,
+  updateTenderClassificationApi,
+  updateTenderConditionApi,
   updateTenderMetadataApi,
   updateWorkflowTaskStatusApi,
   uploadBidderSubmissionApi,
@@ -69,6 +78,7 @@ import {
   uploadKnowledgeVersionApi,
   uploadTenderDocumentApi,
 } from '../services/apiClient';
+import { evaluatePoliciesForTenderLocal } from '../services/policyEngine';
 import {
   AnalysisRunRecord,
   AuditLogEntry,
@@ -87,15 +97,19 @@ import {
   MenuPermission,
   NotificationItem,
   PermissionAction,
+  PolicyApplicabilityStatus,
+  PolicyConflictStatus,
+  PolicyDashboardStats,
   ReviewerDecision,
   ReviewerStatus,
   Role,
   TaskAssignment,
   Tender,
+  TenderSpecificCondition,
   User,
 } from '../types';
 
-const STORAGE_KEY = 'gel_tca_superadmin_only_v5';
+const STORAGE_KEY = 'gel_tca_policy_engine_v6';
 const SA_MIGRATION_KEY = 'gel_tca_migrated_sa_dept_dash_v1';
 const TM_MIGRATION_KEY = 'gel_tca_migrated_tender_single_nav_v1';
 const KB_MIGRATION_KEY = 'gel_tca_migrated_kb_library_v1';
@@ -120,7 +134,7 @@ export const DEFAULT_TENDER_LIST_FILTERS: TenderListFilters = {
 
 export interface KbListFilters {
   search: string;
-  category: 'ALL' | 'Procurement Rule' | 'Policies & Circulars' | 'Templates' | 'Checklists';
+  category: string;
   department: string;
   issuingAuthority: string;
   approvalStatus: string;
@@ -366,6 +380,7 @@ interface AppStateContextValue {
   knowledgeBase: KnowledgeDocument[];
   scopedKnowledgeBase: KnowledgeDocument[];
   activeAuthoritativeKnowledgeDocs: KnowledgeDocument[];
+  policyDashboardStats: PolicyDashboardStats;
   notifications: NotificationItem[];
   chatSessions: PersistedState['chatSessions'];
   toasts: ToastMessage[];
@@ -404,12 +419,70 @@ interface AppStateContextValue {
     title: string;
     departmentId: string;
     category: string;
+    procurementCategory?: string;
+    procurementType?: string;
+    procurementMethod?: string;
     estimatedValueCr: number;
+    publicationDate?: string;
     submissionDeadline: string;
+    locationJurisdiction?: string;
+    specialConditionsText?: string;
     assignedOfficer: string;
   }) => boolean;
   updateTenderMetadata: (tenderId: string, updates: Partial<Tender>) => boolean;
   deleteTenderRecord: (tenderId: string) => boolean;
+  updateTenderClassification: (
+    tenderId: string,
+    payload: {
+      procurementCategory?: string;
+      procurementType?: string;
+      procurementMethod?: string;
+      estimatedValueCr?: number;
+      publicationDate?: string;
+      submissionDeadline?: string;
+      locationJurisdiction?: string;
+      specialConditionsText?: string;
+      classificationConfirmed?: boolean;
+    },
+  ) => boolean;
+  extractTenderConditions: (tenderId: string) => boolean;
+  evaluateTenderPolicies: (tenderId: string) => boolean;
+  decideTenderPolicy: (
+    tenderId: string,
+    mappingId: string,
+    payload: {
+      applicabilityStatus: PolicyApplicabilityStatus;
+      reason: string;
+      overrideReference?: string;
+      reviewerComments?: string;
+    },
+  ) => boolean;
+  addTenderCondition: (
+    tenderId: string,
+    payload: {
+      requirementDescription: string;
+      clauseReference: string;
+      pageNumber: number;
+      category: string;
+      extractedValue: string;
+      evidence: string;
+      sourceDocName?: string;
+    },
+  ) => boolean;
+  updateTenderCondition: (
+    tenderId: string,
+    condId: string,
+    payload: { verificationStatus?: TenderSpecificCondition['verificationStatus']; reviewerComments?: string },
+  ) => boolean;
+  resolvePolicyConflict: (
+    tenderId: string,
+    conflictId: string,
+    payload: {
+      status: PolicyConflictStatus;
+      assignedReviewer?: string;
+      resolutionJustification: string;
+    },
+  ) => boolean;
   uploadTenderDocument: (
     tenderId: string,
     fileName: string,
@@ -476,11 +549,18 @@ interface AppStateContextValue {
   addKnowledgeDoc: (doc: {
     name: string;
     docType: KnowledgeDocType;
+    policyCategory?: string;
     ruleReference: string;
     issuingAuthority: string;
     jurisdiction: string;
     department: string;
     procurementCategories: string[];
+    procurementMethod?: string;
+    minValueCr?: number | null;
+    maxValueCr?: number | null;
+    supersedesPolicyRef?: string;
+    applicableConditions?: string;
+    exemptionsOrExclusions?: string;
     effectiveDate: string;
     expiryDate: string;
     version: string;
@@ -491,11 +571,12 @@ interface AppStateContextValue {
     keywords?: string[];
     fileObj?: File | null;
     submitForApproval?: boolean;
+    initialStatus?: KnowledgeApprovalStatus;
   }) => string | null;
   submitKnowledgeForApproval: (docId: string, remarks?: string) => boolean;
   reviewKnowledgeDoc: (
     docId: string,
-    decision: 'Approved' | 'Rejected' | 'Clarification Requested',
+    decision: 'Approved' | 'Active' | 'Rejected' | 'Clarification Requested' | 'Superseded' | 'Expired' | 'Archived',
     comments: string,
   ) => boolean;
   updateKnowledgeApplicability: (
@@ -801,17 +882,48 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (effectiveUser.orgWideAccess) return knowledgeBase;
     const allowedDeptNames = new Set(accessibleDepartments.map((d) => d.name));
     return knowledgeBase.filter(
-      (doc) => doc.department === 'All Departments' || allowedDeptNames.has(doc.department),
+      (doc) =>
+        doc.department === 'All Departments' ||
+        doc.department.split(',').some((tok) => allowedDeptNames.has(tok.trim())),
     );
   }, [knowledgeBase, effectiveUser.orgWideAccess, accessibleDepartments]);
 
   const activeAuthoritativeKnowledgeDocs = useMemo(
     () =>
       scopedKnowledgeBase.filter(
-        (doc) => doc.approvalStatus === 'Approved' && doc.applicability.applicabilityStatus !== 'Not Applicable',
+        (doc) =>
+          (doc.approvalStatus === 'Approved' || doc.approvalStatus === 'Active') &&
+          doc.applicability.applicabilityStatus !== 'Not Applicable',
       ),
     [scopedKnowledgeBase],
   );
+
+  const policyDashboardStats = useMemo<PolicyDashboardStats>(() => {
+    const requiringReviewPolicyIds = new Set<string>();
+    scopedTenders.forEach((t) => {
+      (t.policyMappings ?? []).forEach((m) => {
+        if (m.applicabilityStatus === 'Requires Confirmation') {
+          requiringReviewPolicyIds.add(m.policyId);
+        }
+      });
+    });
+    return {
+      totalPolicies: knowledgeBase.length,
+      activePolicies: knowledgeBase.filter(
+        (d) => d.approvalStatus === 'Active' || d.approvalStatus === 'Approved',
+      ).length,
+      draftPolicies: knowledgeBase.filter((d) => d.approvalStatus === 'Draft').length,
+      pendingApprovalPolicies: knowledgeBase.filter((d) =>
+        ['Submitted for Review', 'Under Review', 'Clarification Requested', 'Uploaded', 'Processing'].includes(
+          d.approvalStatus,
+        ),
+      ).length,
+      expiredOrSupersededPolicies: knowledgeBase.filter((d) =>
+        ['Superseded', 'Expired', 'Archived', 'Retired'].includes(d.approvalStatus),
+      ).length,
+      requiringApplicabilityReview: requiringReviewPolicyIds.size,
+    };
+  }, [knowledgeBase, scopedTenders]);
 
   const departmentMetrics = useMemo(
     () => computeDepartmentMetrics(accessibleDepartments, scopedTenders, scopedFindings, scopedBidders, scopedTasks),
@@ -1156,30 +1268,60 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     title: string;
     departmentId: string;
     category: string;
+    procurementCategory?: string;
+    procurementType?: string;
+    procurementMethod?: string;
     estimatedValueCr: number;
+    publicationDate?: string;
     submissionDeadline: string;
+    locationJurisdiction?: string;
+    specialConditionsText?: string;
     assignedOfficer: string;
   }): boolean => {
     if (!assertAction('tender-list', 'create', payload.departmentId)) return false;
     const dept = departments.find((d) => d.id === payload.departmentId);
-    const newTender: Tender = {
+    const procCat = payload.procurementCategory || payload.category;
+    const draftTender: Tender = {
       id: `tnd-${Date.now()}`,
-      ...payload,
+      referenceNo: payload.referenceNo,
+      title: payload.title,
+      departmentId: payload.departmentId,
+      category: payload.category,
+      procurementCategory: procCat,
+      procurementType: payload.procurementType || (procCat.includes('Civil') ? 'Works' : procCat.includes('IT') ? 'Services' : 'Goods'),
+      procurementMethod: payload.procurementMethod || 'Open e-Tender',
+      estimatedValueCr: payload.estimatedValueCr,
+      publicationDate: payload.publicationDate || '2026-12-10',
+      submissionDeadline: payload.submissionDeadline,
+      locationJurisdiction: payload.locationJurisdiction || 'Gujarat State',
+      specialConditionsText: payload.specialConditionsText || '',
+      classificationConfirmed: false,
+      analysisNeedsRevalidation: false,
       documentStatus: 'Draft Intake',
       analysisStatus: 'Not Started',
+      assignedOfficer: payload.assignedOfficer,
       lastUpdated: nowLabel(),
       overdueReview: false,
-      ruleReferences: ['GEL GTC & STC R1 Goods / RC Standard', 'GoG FD GR 01/04/2026 (Approved Banks)'],
+      ruleReferences: [],
       documents: [],
       comments: [],
+      tenderConditions: [],
+      policyDecisionAudits: [],
       activityHistory: [
-        { id: `act-${Date.now()}`, timestamp: nowLabel(), actor: effectiveUser.name, action: 'Existing Tender Registered', detail: 'Added existing tender package for compliance intake' },
+        { id: `act-${Date.now()}`, timestamp: nowLabel(), actor: effectiveUser.name, action: 'Existing Tender Registered', detail: 'Added existing tender package for classification confirmation & policy applicability mapping' },
       ],
+    };
+    const { mappings, conflicts } = evaluatePoliciesForTenderLocal(draftTender, departments, knowledgeBase, false);
+    const newTender: Tender = {
+      ...draftTender,
+      policyMappings: mappings,
+      policyConflicts: conflicts,
+      ruleReferences: mappings.filter((m) => m.applicabilityStatus === 'Applicable').map((m) => m.policyReference),
     };
     setTenders((prev) => [newTender, ...prev]);
     setSelectedTenderId(newTender.id);
     appendAudit(`Registered Existing Tender (${newTender.referenceNo})`, newTender.referenceNo, payload.departmentId, dept?.name ?? '', 'New Intake', 'Draft Intake');
-    notify(`Registered existing tender ${newTender.referenceNo}`, 'success');
+    notify(`Registered existing tender ${newTender.referenceNo} (${mappings.filter((m) => m.applicabilityStatus === 'Applicable').length} applicable policies matched)`, 'success');
     if (backendOnline) {
       registerTenderApi(effectiveUser.id, payload)
         .then((saved) => {
@@ -1219,6 +1361,386 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     notify(`Deleted tender ${tender.referenceNo}`, 'info');
     if (backendOnline) {
       deleteTenderApi(effectiveUser.id, tenderId).catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
+    }
+    return true;
+  };
+
+  const syncTenderPolicyBundle = (tenderId: string) => {
+    if (!backendOnline) return;
+    Promise.all([
+      fetchTenderPoliciesApi(effectiveUser.id, tenderId),
+      fetchPolicyDashboardApi(effectiveUser.id).catch(() => null),
+    ])
+      .then(([bundle]) => {
+        setTenders((prev) =>
+          prev.map((t) =>
+            t.id === tenderId
+              ? {
+                  ...t,
+                  policyMappings: bundle.mappings,
+                  tenderConditions: bundle.tenderConditions,
+                  policyConflicts: bundle.conflicts,
+                  policyDecisionAudits: bundle.decisionAudits,
+                }
+              : t,
+          ),
+        );
+      })
+      .catch(() => {
+        /* ignore background refresh failure */
+      });
+  };
+
+  const updateTenderClassification = (
+    tenderId: string,
+    payload: {
+      procurementCategory?: string;
+      procurementType?: string;
+      procurementMethod?: string;
+      estimatedValueCr?: number;
+      publicationDate?: string;
+      submissionDeadline?: string;
+      locationJurisdiction?: string;
+      specialConditionsText?: string;
+      classificationConfirmed?: boolean;
+    },
+  ): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    if (!assertAction('tender-list', 'edit', tender.departmentId)) return false;
+    const dept = departments.find((d) => d.id === tender.departmentId);
+
+    setTenders((prev) =>
+      prev.map((t) => {
+        if (t.id !== tenderId) return t;
+        const merged: Tender = {
+          ...t,
+          ...payload,
+          category: payload.procurementCategory ?? t.category,
+          lastUpdated: nowLabel(),
+          analysisNeedsRevalidation: t.analysisStatus === 'Completed' || t.analysisStatus === 'Approved' ? true : t.analysisNeedsRevalidation,
+        };
+        const { mappings, conflicts } = evaluatePoliciesForTenderLocal(merged, departments, knowledgeBase, true);
+        return {
+          ...merged,
+          policyMappings: mappings,
+          policyConflicts: conflicts,
+          ruleReferences: mappings.filter((m) => m.applicabilityStatus === 'Applicable').map((m) => m.policyReference),
+          activityHistory: [
+            {
+              id: `act-${Date.now()}`,
+              timestamp: nowLabel(),
+              actor: effectiveUser.name,
+              action: 'Tender Classification Updated & Policy Engine Re-Evaluated',
+              detail: `Category: ${merged.procurementCategory}, Method: ${merged.procurementMethod}, Value: INR ${merged.estimatedValueCr} Cr.`,
+            },
+            ...t.activityHistory,
+          ],
+        };
+      }),
+    );
+
+    appendAudit('Updated Tender Classification & Policy Mapping', tender.referenceNo, tender.departmentId, dept?.name ?? '', tender.procurementCategory ?? tender.category, payload.procurementCategory ?? tender.procurementCategory ?? tender.category);
+    notify(`Updated tender classification & re-evaluated Policy Library for ${tender.referenceNo}`, 'success');
+
+    if (backendOnline) {
+      updateTenderClassificationApi(effectiveUser.id, tenderId, payload)
+        .then((res) => {
+          setTenders((prev) =>
+            prev.map((t) => (t.id === tenderId ? { ...t, analysisNeedsRevalidation: res.analysisNeedsRevalidation } : t)),
+          );
+          syncTenderPolicyBundle(tenderId);
+        })
+        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
+    }
+    return true;
+  };
+
+  const extractTenderConditions = (tenderId: string): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    if (!assertAction('tender-list', 'edit', tender.departmentId)) return false;
+
+    if (backendOnline) {
+      extractTenderConditionsApi(effectiveUser.id, tenderId)
+        .then((res) => {
+          notify(`Extracted ${res.conditionsAdded} tender-specific condition(s) & suggested category "${res.suggestedProcurementCategory}"`, 'success');
+          syncTenderPolicyBundle(tenderId);
+        })
+        .catch((err) => notify(`Extraction Error: ${err.message}`, 'error'));
+      return true;
+    }
+
+    const docName = tender.documents[0]?.name ?? `${tender.referenceNo}.pdf`;
+    setTenders((prev) =>
+      prev.map((t) => {
+        if (t.id !== tenderId) return t;
+        const existing = t.tenderConditions ?? [];
+        const newCond: TenderSpecificCondition = {
+          id: `cond-${Date.now()}`,
+          tenderId,
+          requirementDescription: `Contract Delivery & Defect Liability Schedule extracted from ${docName}`,
+          clauseReference: 'NIT Section IV Clause 12.1',
+          pageNumber: 21,
+          category: 'Delivery Timeline',
+          extractedValue: '12 Months Execution + 24 Months DLP',
+          evidence: `Extracted from ${docName}: contractor shall complete scope within scheduled milestone window.`,
+          sourceDocName: docName,
+          verificationStatus: 'Extracted (Pending Verify)',
+        };
+        return {
+          ...t,
+          tenderConditions: [...existing, newCond],
+          lastUpdated: nowLabel(),
+          activityHistory: [
+            {
+              id: `act-${Date.now()}`,
+              timestamp: nowLabel(),
+              actor: effectiveUser.name,
+              action: 'Extracted Tender-Specific Conditions',
+              detail: `Identified tender-specific clause ${newCond.clauseReference} without saving as global policy.`,
+            },
+            ...t.activityHistory,
+          ],
+        };
+      }),
+    );
+    notify(`Extracted tender-specific condition from ${docName}`, 'success');
+    return true;
+  };
+
+  const evaluateTenderPolicies = (tenderId: string): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    if (!assertAction('tender-list', 'edit', tender.departmentId)) return false;
+
+    setTenders((prev) =>
+      prev.map((t) => {
+        if (t.id !== tenderId) return t;
+        const { mappings, conflicts } = evaluatePoliciesForTenderLocal(t, departments, knowledgeBase, true);
+        return {
+          ...t,
+          policyMappings: mappings,
+          policyConflicts: conflicts,
+          ruleReferences: mappings.filter((m) => m.applicabilityStatus === 'Applicable').map((m) => m.policyReference),
+          lastUpdated: nowLabel(),
+        };
+      }),
+    );
+    notify(`Policy Applicability Matrix refreshed for ${tender.referenceNo}`, 'success');
+    if (backendOnline) {
+      evaluateTenderPoliciesApi(effectiveUser.id, tenderId)
+        .then(() => syncTenderPolicyBundle(tenderId))
+        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
+    }
+    return true;
+  };
+
+  const decideTenderPolicy = (
+    tenderId: string,
+    mappingId: string,
+    payload: {
+      applicabilityStatus: PolicyApplicabilityStatus;
+      reason: string;
+      overrideReference?: string;
+      reviewerComments?: string;
+    },
+  ): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    const reqAction: PermissionAction =
+      payload.applicabilityStatus === 'Overridden / Superseded' ? 'approve' : 'edit';
+    if (!assertAction('tender-list', reqAction, tender.departmentId)) return false;
+    const dept = departments.find((d) => d.id === tender.departmentId);
+
+    setTenders((prev) =>
+      prev.map((t) => {
+        if (t.id !== tenderId) return t;
+        const targetMap = (t.policyMappings ?? []).find((m) => m.id === mappingId);
+        const prevStatus = targetMap?.applicabilityStatus ?? 'Unknown';
+        const nextMappings = (t.policyMappings ?? []).map((m) =>
+          m.id === mappingId
+            ? {
+                ...m,
+                applicabilityStatus: payload.applicabilityStatus,
+                reason: payload.reason,
+                overrideReference: payload.overrideReference ?? m.overrideReference,
+                reviewerComments: payload.reviewerComments ?? m.reviewerComments,
+                lastReviewedBy: effectiveUser.name,
+                lastReviewedAt: nowLabel(),
+              }
+            : m,
+        );
+        const auditItem = targetMap
+          ? [
+              {
+                id: `pda-${Date.now()}`,
+                tenderId,
+                policyId: targetMap.policyId,
+                policyName: targetMap.policyName,
+                userName: effectiveUser.name,
+                userRole: effectiveUserRoles.map((r) => r.name).join(', ') || 'Reviewer',
+                timestamp: nowLabel(),
+                action: 'Manual Policy Applicability Decision',
+                previousStatus: prevStatus,
+                newStatus: payload.applicabilityStatus,
+                reason: payload.reason,
+              },
+              ...(t.policyDecisionAudits ?? []),
+            ]
+          : t.policyDecisionAudits ?? [];
+        const needsReval =
+          prevStatus !== payload.applicabilityStatus &&
+          (t.analysisStatus === 'Completed' || t.analysisStatus === 'Approved');
+        return {
+          ...t,
+          policyMappings: nextMappings,
+          policyDecisionAudits: auditItem,
+          analysisNeedsRevalidation: needsReval ? true : t.analysisNeedsRevalidation,
+          ruleReferences: nextMappings
+            .filter((m) => m.applicabilityStatus === 'Applicable')
+            .map((m) => m.policyReference),
+          lastUpdated: nowLabel(),
+        };
+      }),
+    );
+
+    appendAudit(
+      `Manual Policy Decision (${payload.applicabilityStatus})`,
+      tender.referenceNo,
+      tender.departmentId,
+      dept?.name ?? '',
+      'Policy Applicability Decision',
+      payload.applicabilityStatus,
+    );
+    notify(`Policy decision updated to "${payload.applicabilityStatus}" with audit log`, 'success');
+
+    if (backendOnline) {
+      decideTenderPolicyApi(effectiveUser.id, tenderId, mappingId, payload)
+        .then(() => syncTenderPolicyBundle(tenderId))
+        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
+    }
+    return true;
+  };
+
+  const addTenderCondition = (
+    tenderId: string,
+    payload: {
+      requirementDescription: string;
+      clauseReference: string;
+      pageNumber: number;
+      category: string;
+      extractedValue: string;
+      evidence: string;
+      sourceDocName?: string;
+    },
+  ): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    if (!assertAction('tender-list', 'edit', tender.departmentId)) return false;
+
+    const newCond: TenderSpecificCondition = {
+      id: `cond-${Date.now()}`,
+      tenderId,
+      requirementDescription: payload.requirementDescription,
+      clauseReference: payload.clauseReference,
+      pageNumber: payload.pageNumber,
+      category: payload.category,
+      extractedValue: payload.extractedValue,
+      evidence: payload.evidence,
+      sourceDocName: payload.sourceDocName || tender.documents[0]?.name || `${tender.referenceNo}.pdf`,
+      verificationStatus: 'Extracted (Pending Verify)',
+    };
+    setTenders((prev) =>
+      prev.map((t) =>
+        t.id === tenderId ? { ...t, tenderConditions: [...(t.tenderConditions ?? []), newCond], lastUpdated: nowLabel() } : t,
+      ),
+    );
+    notify(`Added tender-specific condition (${payload.clauseReference})`, 'success');
+    if (backendOnline) {
+      addTenderConditionApi(effectiveUser.id, tenderId, payload)
+        .then(() => syncTenderPolicyBundle(tenderId))
+        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
+    }
+    return true;
+  };
+
+  const updateTenderCondition = (
+    tenderId: string,
+    condId: string,
+    payload: { verificationStatus?: TenderSpecificCondition['verificationStatus']; reviewerComments?: string },
+  ): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    if (!assertAction('tender-list', 'edit', tender.departmentId)) return false;
+
+    setTenders((prev) =>
+      prev.map((t) =>
+        t.id === tenderId
+          ? {
+              ...t,
+              tenderConditions: (t.tenderConditions ?? []).map((c) =>
+                c.id === condId ? { ...c, ...payload } : c,
+              ),
+              lastUpdated: nowLabel(),
+            }
+          : t,
+      ),
+    );
+    notify(`Condition verification updated (${payload.verificationStatus ?? 'Saved'})`, 'success');
+    if (backendOnline) {
+      updateTenderConditionApi(effectiveUser.id, tenderId, condId, payload)
+        .then(() => syncTenderPolicyBundle(tenderId))
+        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
+    }
+    return true;
+  };
+
+  const resolvePolicyConflict = (
+    tenderId: string,
+    conflictId: string,
+    payload: {
+      status: PolicyConflictStatus;
+      assignedReviewer?: string;
+      resolutionJustification: string;
+    },
+  ): boolean => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender) return false;
+    const needsApprove =
+      payload.status === 'Resolved - Policy Enforced' || payload.status === 'Resolved - Authorized Exception';
+    if (!assertAction('analysis-findings', needsApprove ? 'approve' : 'edit', tender.departmentId)) return false;
+    const dept = departments.find((d) => d.id === tender.departmentId);
+
+    setTenders((prev) =>
+      prev.map((t) =>
+        t.id === tenderId
+          ? {
+              ...t,
+              policyConflicts: (t.policyConflicts ?? []).map((cf) =>
+                cf.id === conflictId
+                  ? {
+                      ...cf,
+                      status: payload.status,
+                      assignedReviewer: payload.assignedReviewer ?? cf.assignedReviewer,
+                      resolutionJustification: payload.resolutionJustification,
+                      resolvedBy: effectiveUser.name,
+                      resolvedAt: nowLabel(),
+                    }
+                  : cf,
+              ),
+              lastUpdated: nowLabel(),
+            }
+          : t,
+      ),
+    );
+    appendAudit(`Policy Conflict Decision (${payload.status})`, tender.referenceNo, tender.departmentId, dept?.name ?? '', 'Requires Review', payload.status);
+    notify(`Policy conflict marked "${payload.status}"`, 'success');
+
+    if (backendOnline) {
+      resolvePolicyConflictApi(effectiveUser.id, tenderId, conflictId, payload)
+        .then(() => syncTenderPolicyBundle(tenderId))
+        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
     }
     return true;
   };
@@ -1364,6 +1886,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ? {
                     ...t,
                     analysisStatus: res.analysisStatus,
+                    analysisNeedsRevalidation: false,
                     lastUpdated: res.run.completedAt,
                     activityHistory: [
                       {
@@ -1444,6 +1967,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? {
                 ...t,
                 analysisStatus: 'Review In Progress',
+                analysisNeedsRevalidation: false,
                 lastUpdated: nowLabel(),
                 activityHistory: [
                   {
@@ -2088,11 +2612,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addKnowledgeDoc = (doc: {
     name: string;
     docType: KnowledgeDocType;
+    policyCategory?: string;
     ruleReference: string;
     issuingAuthority: string;
     jurisdiction: string;
     department: string;
     procurementCategories: string[];
+    procurementMethod?: string;
+    minValueCr?: number | null;
+    maxValueCr?: number | null;
+    supersedesPolicyRef?: string;
+    applicableConditions?: string;
+    exemptionsOrExclusions?: string;
     effectiveDate: string;
     expiryDate: string;
     version: string;
@@ -2103,6 +2634,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     keywords?: string[];
     fileObj?: File | null;
     submitForApproval?: boolean;
+    initialStatus?: KnowledgeApprovalStatus;
   }): string | null => {
     if (!assertKbDocAction(doc.department, 'create')) return null;
     const newId = `kb-${Date.now()}`;
@@ -2115,6 +2647,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       form.append('file', doc.fileObj);
       form.append('name', doc.name);
       form.append('docType', doc.docType);
+      form.append('policyCategory', doc.policyCategory ?? doc.docType);
       form.append('ruleReference', doc.ruleReference);
       form.append('issuingAuthority', doc.issuingAuthority);
       form.append('jurisdiction', doc.jurisdiction);
@@ -2126,6 +2659,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       form.append('summary', doc.summary);
       form.append('procurementCategories', doc.procurementCategories.join(','));
       form.append('keywords', (doc.keywords ?? []).join(','));
+      if (doc.minValueCr != null) form.append('minValueCr', String(doc.minValueCr));
+      if (doc.maxValueCr != null) form.append('maxValueCr', String(doc.maxValueCr));
+      if (doc.supersedesPolicyRef) form.append('supersedesPolicyRef', doc.supersedesPolicyRef);
       form.append('submitForApproval', doc.submitForApproval ? 'true' : 'false');
 
       uploadKnowledgeDocApi(effectiveUser.id, form)
@@ -2137,10 +2673,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .catch((err) => notify(`KB Upload Failed: ${err.message}`, 'error'));
       return 'pending-backend-id';
     }
+    const targetInitialStatus: KnowledgeApprovalStatus =
+      doc.initialStatus ?? (doc.submitForApproval ? 'Submitted for Review' : 'Draft');
     const newDoc: KnowledgeDocument = {
       id: newId,
       name: doc.name,
       docType: doc.docType,
+      policyCategory: doc.policyCategory ?? doc.docType,
       issuingAuthority: doc.issuingAuthority,
       jurisdiction: doc.jurisdiction,
       department: doc.department,
@@ -2148,34 +2687,37 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       effectiveDate: doc.effectiveDate,
       expiryDate: doc.expiryDate,
       version: versionLabel,
-      approvalStatus: 'Processing',
+      approvalStatus: targetInitialStatus,
+      minValueCr: doc.minValueCr ?? null,
+      maxValueCr: doc.maxValueCr ?? null,
+      supersedesPolicyRef: doc.supersedesPolicyRef ?? '',
       owner: doc.owner || effectiveUser.name,
       uploadedBy: effectiveUser.name,
       lastUpdated: '2026-12-18',
       fileName: doc.fileName,
       fileFormat: doc.fileFormat,
-      procurementCategories: doc.procurementCategories.length > 0 ? doc.procurementCategories : ['General Procurement'],
+      procurementCategories: doc.procurementCategories.length > 0 ? doc.procurementCategories : ['All'],
       keywords: doc.keywords && doc.keywords.length > 0 ? doc.keywords : [doc.ruleReference, doc.docType, doc.department],
       summary: doc.summary,
       applicability: {
         applicableEntity: 'Gujarat Energy Limited (GEL)',
-        procurementMethod: 'Open / Two-Bid e-Tender (Configurable)',
-        applicableConditions: `Applies to ${doc.department} procurement under ${doc.jurisdiction} (${doc.ruleReference}).`,
-        exemptionsOrExclusions: 'Confirm thresholds and statutory carve-outs before marking active.',
+        procurementMethod: doc.procurementMethod || 'All Methods',
+        minValueCr: doc.minValueCr ?? null,
+        maxValueCr: doc.maxValueCr ?? null,
+        locationJurisdiction: doc.jurisdiction,
+        applicableConditions: doc.applicableConditions || `Applies to ${doc.department} under ${doc.jurisdiction} (${doc.ruleReference}).`,
+        applicabilityRules: [],
+        exemptionsOrExclusions: doc.exemptionsOrExclusions || 'Confirm thresholds and statutory carve-outs before marking active.',
         relatedRules: [],
-        supersededRules: [],
+        supersededRules: doc.supersedesPolicyRef ? [doc.supersedesPolicyRef] : [],
+        supersedesPolicyRef: doc.supersedesPolicyRef ?? '',
         applicabilityStatus: 'Applicability Requires Review',
       },
       samplePages: [
         {
           pageNumber: 1,
           heading: `${doc.ruleReference} — Document Overview & Scope`,
-          content: `${doc.name}\nIssuing Authority: ${doc.issuingAuthority}\nJurisdiction: ${doc.jurisdiction}\nEffective Date: ${doc.effectiveDate} | Review/Expiry: ${doc.expiryDate}\n\n1. Scope & Intent:\n${doc.summary}\n\n2. Extracted Compliance Requirements (Simulated):\n- Mandatory verification against tender eligibility, technical qualification, and bid evaluation clauses.\n- Retain traceable evidence citations (clause and page number) prior to human sign-off.`,
-        },
-        {
-          pageNumber: 2,
-          heading: `${doc.ruleReference} — Operational Clauses & Exceptions`,
-          content: `3. Applicability Conditions:\nApplies to ${doc.procurementCategories.join(', ') || 'General Procurement'} under ${doc.department}.\n\n4. Governance Note:\nThis document is pending human review and approval before it becomes an authoritative retrieval source in Tender Analysis and GEL Urja Sahayak (Urja Samvaad).`,
+          content: `${doc.name}\nIssuing Authority: ${doc.issuingAuthority}\nJurisdiction: ${doc.jurisdiction}\nEffective Date: ${doc.effectiveDate} | Review/Expiry: ${doc.expiryDate}\n\n1. Scope & Intent:\n${doc.summary}`,
         },
       ],
       versions: [
@@ -2183,8 +2725,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           version: versionLabel,
           date: '2026-12-18',
           uploadedBy: effectiveUser.name,
-          notes: `Initial ${doc.fileFormat} upload (${doc.fileName}) — queued for metadata extraction.`,
-          approvalStatus: 'Processing',
+          notes: `Initial ${doc.fileFormat} upload (${doc.fileName})`,
+          approvalStatus: targetInitialStatus,
           effectiveDate: doc.effectiveDate,
           sampleContent: doc.summary,
         },
@@ -2195,43 +2737,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           id: actId,
           timestamp: nowLabel(),
           actor: effectiveUser.name,
-          action: 'Uploaded Document & Started Simulated Processing',
+          action: `Policy Created (${targetInitialStatus})`,
           detail: `${doc.fileName} (${doc.fileFormat}) uploaded as ${versionLabel}.`,
         },
       ],
     };
 
     setKnowledgeBase((prev) => [newDoc, ...prev]);
-    appendAudit(`Uploaded KB Document: ${doc.name}`, doc.ruleReference, deptId, doc.department, 'New', 'Processing');
-    notify(`Uploaded "${doc.name}" — simulating OCR & clause extraction...`, 'info');
-
-    setTimeout(() => {
-      setKnowledgeBase((prev) =>
-        prev.map((d) =>
-          d.id === newId
-            ? {
-                ...d,
-                approvalStatus: d.approvalStatus === 'Processing' ? 'Uploaded' : d.approvalStatus,
-                versions: d.versions.map((v, idx) =>
-                  idx === 0 && v.approvalStatus === 'Processing' ? { ...v, approvalStatus: 'Uploaded' } : v,
-                ),
-                activityHistory: [
-                  {
-                    id: `act-${Date.now()}`,
-                    timestamp: nowLabel(),
-                    actor: 'System Extraction Simulator',
-                    action: 'Processing Complete — Ready for Metadata Review',
-                    detail: 'Extracted 2 sample pages and applicability fields. Submit for approval when verified.',
-                  },
-                  ...d.activityHistory,
-                ],
-              }
-            : d,
-        ),
-      );
-      notify(`"${doc.name}" processed. Review metadata and submit for approval.`, 'success');
-    }, 850);
-
+    appendAudit(`Created Policy: ${doc.name}`, doc.ruleReference, deptId, doc.department, 'New', targetInitialStatus);
+    notify(`"${doc.name}" saved as ${targetInitialStatus}`, 'success');
     return newId;
   };
 
@@ -2303,7 +2817,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const reviewKnowledgeDoc = (
     docId: string,
-    decision: 'Approved' | 'Rejected' | 'Clarification Requested',
+    decision: 'Approved' | 'Active' | 'Rejected' | 'Clarification Requested' | 'Superseded' | 'Expired' | 'Archived',
     comments: string,
   ): boolean => {
     const target = knowledgeBase.find((d) => d.id === docId);
@@ -2716,6 +3230,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         knowledgeBase,
         scopedKnowledgeBase,
         activeAuthoritativeKnowledgeDocs,
+        policyDashboardStats,
         notifications,
         chatSessions,
         toasts,
@@ -2744,6 +3259,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         registerExistingTender,
         updateTenderMetadata,
         deleteTenderRecord,
+        updateTenderClassification,
+        extractTenderConditions,
+        evaluateTenderPolicies,
+        decideTenderPolicy,
+        addTenderCondition,
+        updateTenderCondition,
+        resolvePolicyConflict,
         uploadTenderDocument,
         deleteTenderDocument,
         runSimulatedAnalysis,
