@@ -353,14 +353,28 @@ resource backendApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContain
           ]
           probes: [
             {
+              type: 'Startup'
+              httpGet: { path: '/api/v1/health/live', port: 8000 }
+              initialDelaySeconds: 2
+              periodSeconds: 5
+              timeoutSeconds: 5
+              failureThreshold: 12
+            }
+            {
               type: 'Liveness'
               httpGet: { path: '/api/v1/health/live', port: 8000 }
+              initialDelaySeconds: 10
               periodSeconds: 30
+              timeoutSeconds: 5
+              failureThreshold: 3
             }
             {
               type: 'Readiness'
               httpGet: { path: '/api/v1/health/ready', port: 8000 }
+              initialDelaySeconds: 3
               periodSeconds: 15
+              timeoutSeconds: 10
+              failureThreshold: 4
             }
           ]
         }

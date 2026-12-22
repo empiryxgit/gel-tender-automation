@@ -74,27 +74,62 @@ def _compile_column_default(col: object, is_postgres: bool) -> str | None:
     return None
 
 
+def _pg_schema_map(conn) -> dict[str, set[str]]:
+    rows = conn.execute(
+        text(
+            'SELECT table_name, column_name '
+            'FROM information_schema.columns '
+            'WHERE table_schema = current_schema()'
+        )
+    ).fetchall()
+    mapping: dict[str, set[str]] = {}
+    for t_name, c_name in rows:
+        mapping.setdefault(t_name, set()).add(c_name)
+    return mapping
+
+
 def ensure_schema_columns(target_engine=None) -> list[str]:
     """
     Idempotently adds any missing columns defined on SQLAlchemy models to existing
     tables (critical for Neon PostgreSQL upgrades where create_all skips existing tables).
+    Uses a single information_schema query on PostgreSQL so healthy boots do zero DDL.
     """
     eng = target_engine or engine
     is_postgres = eng.dialect.name == 'postgresql'
     added: list[str] = []
 
+    if is_postgres:
+        with eng.connect() as probe_conn:
+            cols_by_table = _pg_schema_map(probe_conn)
+        has_missing_col = any(
+            col.name not in cols_by_table[table.name]
+            for table in Base.metadata.sorted_tables
+            if table.name in cols_by_table
+            for col in table.columns
+        )
+        if not has_missing_col:
+            return []
+
     with eng.begin() as conn:
         if is_postgres:
             conn.execute(text('SELECT pg_advisory_xact_lock(84729104)'))
+            cols_by_table = _pg_schema_map(conn)
+            existing_tables = set(cols_by_table.keys())
+        else:
+            inspector = inspect(conn)
+            existing_tables = set(inspector.get_table_names())
+            cols_by_table = {
+                t.name: {c['name'] for c in inspector.get_columns(t.name)}
+                for t in Base.metadata.sorted_tables
+                if t.name in existing_tables
+            }
 
-        inspector = inspect(conn)
-        existing_tables = set(inspector.get_table_names())
         preparer = eng.dialect.identifier_preparer
 
         for table in Base.metadata.sorted_tables:
             if table.name not in existing_tables:
                 continue
-            existing_cols = {c['name'] for c in inspector.get_columns(table.name)}
+            existing_cols = cols_by_table.get(table.name, set())
             q_table = preparer.quote(table.name)
 
             for col in table.columns:
@@ -111,6 +146,39 @@ def ensure_schema_columns(target_engine=None) -> list[str]:
                 added.append(f'{table.name}.{col.name}')
 
     return added
+
+
+def ensure_database_schema(target_engine=None) -> None:
+    """
+    Fast, concurrency-safe schema bootstrap for PostgreSQL and SQLite.
+    When all tables and columns already exist, completes in a single read query.
+    """
+    eng = target_engine or engine
+    is_postgres = eng.dialect.name == 'postgresql'
+    if is_postgres:
+        with eng.connect() as probe_conn:
+            cols_by_table = _pg_schema_map(probe_conn)
+        missing_tables = [t for t in Base.metadata.sorted_tables if t.name not in cols_by_table]
+        missing_cols = any(
+            col.name not in cols_by_table[t.name]
+            for t in Base.metadata.sorted_tables
+            if t.name in cols_by_table
+            for col in t.columns
+        )
+        if not missing_tables and not missing_cols:
+            return
+        with startup_migration_lock(eng):
+            ensure_pgvector_extension()
+            with eng.begin() as conn:
+                cols_now = _pg_schema_map(conn)
+                to_create = [t for t in Base.metadata.sorted_tables if t.name not in cols_now]
+                if to_create:
+                    Base.metadata.create_all(bind=conn, tables=to_create)
+            ensure_schema_columns(eng)
+        return
+
+    Base.metadata.create_all(bind=eng)
+    ensure_schema_columns(eng)
 
 
 @contextmanager

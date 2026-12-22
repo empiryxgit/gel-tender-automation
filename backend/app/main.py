@@ -14,13 +14,9 @@ from app.config import get_settings
 from app.core.logging_config import logger
 from app.core.security import UserContext, get_current_user_ctx, hash_password, verify_password
 from app.database import (
-    Base,
     SessionLocal,
-    engine,
-    ensure_pgvector_extension,
-    ensure_schema_columns,
+    ensure_database_schema,
     get_db,
-    startup_migration_lock,
 )
 from app.models import AuditLogModel, DepartmentModel, RoleModel, UserModel
 from app.routers import analysis, bidders, knowledge, policy_applicability, rag, tenders, workflow
@@ -38,15 +34,12 @@ from app.services.metrics import (
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    with startup_migration_lock():
-        ensure_pgvector_extension()
-        Base.metadata.create_all(bind=engine)
-        ensure_schema_columns()
-        db = SessionLocal()
-        try:
-            seed_database(db)
-        finally:
-            db.close()
+    ensure_database_schema()
+    db = SessionLocal()
+    try:
+        seed_database(db)
+    finally:
+        db.close()
     yield
 
 
