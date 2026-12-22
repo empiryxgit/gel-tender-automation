@@ -5,6 +5,8 @@ from typing import Any
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -39,12 +41,80 @@ async def lifespan(_app: FastAPI):
 
 settings = get_settings()
 
+OPENAPI_TAGS = [
+    {'name': 'Tender Management', 'description': 'Existing tender intake, classification, document upload, and version management.'},
+    {'name': 'Policy Library & Tender Applicability', 'description': 'Centralized 6-category Policy Library dashboard, deterministic policy applicability evaluation, conflicts, and tender-specific conditions.'},
+    {'name': 'Knowledge Base', 'description': 'Policy & circular document ingestion, versioning, applicability mapping, and approval workflow.'},
+    {'name': 'Tender Compliance Analysis', 'description': 'Automated compliance checks anchored strictly to applicable policies and tender requirements.'},
+    {'name': 'Bidder Compliance Evaluation', 'description': 'Two-envelope bidder evaluation, requirement matrix, evidence mapping, and human review decisions.'},
+    {'name': 'RAG, pgvector & Urja Samvaad', 'description': 'Permission-scoped pgvector retrieval, prompt-injection guardrails, and grounded Azure OpenAI chat.'},
+    {'name': 'Dashboards, Department Workflow & Reports', 'description': 'Dashboards, department task assignments, escalations, and CSV/audit reporting.'},
+    {'name': 'System & Audit', 'description': 'Integration health probes, Prometheus metrics, RBAC sync, and immutable audit logs.'},
+]
+
 app = FastAPI(
-    title='Gujarat Energy Limited — Tender Compliance Assistant API (Phase 2)',
-    version='2.0.0-phase2',
-    description='Tender Management, Procurement Knowledge Base, Blob Storage & Document Intelligence Integration APIs.',
+    title='Gujarat Energy Limited — Tender Compliance Assistant API',
+    version='2.0.0',
+    description=(
+        'Enterprise APIs for Tender Management, Policy Library & Applicability Engine, '
+        'RAG / Urja Samvaad, Bidder Evaluation, Workflows, and Monitoring.\n\n'
+        '**Swagger Authorization:** Click **Authorize** and set `X-User-Id` (e.g. `usr-super`) '
+        'for local development or `Bearer <JWT>` when Microsoft Entra OIDC is enabled.'
+    ),
+    openapi_tags=OPENAPI_TAGS,
+    docs_url='/docs',
+    redoc_url='/redoc',
+    openapi_url='/openapi.json',
+    swagger_ui_parameters={'persistAuthorization': True, 'docExpansion': 'none', 'filter': True},
     lifespan=lifespan,
 )
+
+
+def custom_openapi() -> dict[str, Any]:
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+        tags=OPENAPI_TAGS,
+    )
+    components = schema.setdefault('components', {})
+    security_schemes = components.setdefault('securitySchemes', {})
+    security_schemes['XUserIdHeader'] = {
+        'type': 'apiKey',
+        'in': 'header',
+        'name': 'X-User-Id',
+        'description': 'Active GEL user ID header for prototype/RBAC evaluation (e.g., usr-super).',
+    }
+    security_schemes['BearerAuth'] = {
+        'type': 'http',
+        'scheme': 'bearer',
+        'bearerFormat': 'JWT',
+        'description': 'Microsoft Entra ID JWT token when ENTRA_VALIDATION_ENABLED=true.',
+    }
+    schema['security'] = [{'XUserIdHeader': []}, {'BearerAuth': []}]
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi  # type: ignore[method-assign]
+
+
+@app.get('/api/docs', include_in_schema=False)
+def api_prefixed_swagger_ui():
+    """Serves Swagger UI under /api/docs so it also works directly through the frontend /api proxy."""
+    return get_swagger_ui_html(
+        openapi_url='/api/openapi.json',
+        title=f'{app.title} — Swagger UI',
+        swagger_ui_parameters={'persistAuthorization': True, 'docExpansion': 'none', 'filter': True},
+    )
+
+
+@app.get('/api/openapi.json', include_in_schema=False)
+def api_prefixed_openapi_json():
+    return app.openapi()
 
 app.add_middleware(
     CORSMiddleware,
@@ -100,7 +170,7 @@ app.include_router(bidders.router)
 app.include_router(workflow.router)
 
 
-@app.get('/api/v1/health')
+@app.get('/api/v1/health', tags=['System & Audit'])
 def health():
     return {
         'status': 'ok',
@@ -113,12 +183,12 @@ def health():
     }
 
 
-@app.get('/api/v1/health/live')
+@app.get('/api/v1/health/live', tags=['System & Audit'])
 def liveness_probe():
     return {'status': 'alive', 'service': 'gel-tender-compliance-backend', 'version': '2.0.0'}
 
 
-@app.get('/api/v1/health/ready')
+@app.get('/api/v1/health/ready', tags=['System & Audit'])
 def readiness_probe(db: Session = Depends(get_db)):
     snapshot = refresh_runtime_gauges(service_name='backend')
     try:
@@ -137,13 +207,13 @@ def readiness_probe(db: Session = Depends(get_db)):
     }
 
 
-@app.get('/metrics')
+@app.get('/metrics', tags=['System & Audit'])
 def prometheus_metrics():
     payload, media_type = render_prometheus_metrics(service_name='backend')
     return Response(content=payload, media_type=media_type)
 
 
-@app.get('/api/v1/system/integrations', response_model=IntegrationStatusResponse)
+@app.get('/api/v1/system/integrations', response_model=IntegrationStatusResponse, tags=['System & Audit'])
 def integration_status():
     notes: list[str] = []
     if settings.database_mode != 'postgresql':
@@ -173,7 +243,7 @@ def integration_status():
     )
 
 
-@app.post('/api/v1/system/sync-rbac')
+@app.post('/api/v1/system/sync-rbac', tags=['System & Audit'])
 def sync_rbac(
     payload: dict[str, Any] = Body(...),
     x_user_id: str = Header(default='usr-super', alias='X-User-Id'),
@@ -271,7 +341,7 @@ def sync_rbac(
     return {'ok': True}
 
 
-@app.get('/api/v1/audit')
+@app.get('/api/v1/audit', tags=['System & Audit'])
 def list_audit_logs(limit: int = 50, db: Session = Depends(get_db)):
     rows = db.query(AuditLogModel).order_by(AuditLogModel.created_at.desc()).limit(limit).all()
     return {
