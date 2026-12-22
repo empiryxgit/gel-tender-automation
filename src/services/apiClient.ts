@@ -122,6 +122,8 @@ export async function syncBackendRbac(payload: {
   departments: Department[];
   roles: Role[];
   users: Array<User & { password?: string }>;
+  deletedUserIds?: string[];
+  deletedRoleIds?: string[];
 }): Promise<void> {
   await apiRequest('/system/sync-rbac', {
     method: 'POST',

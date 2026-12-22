@@ -554,6 +554,21 @@ def sync_rbac(
             ))
             _audit_perm(f'Provisioned User ({u["name"]})', u['id'], 'None', new_status)
         db.flush()
+
+    for del_uid in payload.get('deletedUserIds', []):
+        if del_uid and del_uid != 'usr-super':
+            target_u = db.query(UserModel).filter(UserModel.id == del_uid).first()
+            if target_u:
+                _audit_perm(f'Deleted User ({target_u.name})', del_uid, target_u.status, 'Deleted')
+                db.delete(target_u)
+
+    for del_rid in payload.get('deletedRoleIds', []):
+        if del_rid and del_rid != 'role-super-admin':
+            target_r = db.query(RoleModel).filter(RoleModel.id == del_rid).first()
+            if target_r:
+                _audit_perm(f'Deleted Role ({target_r.name})', del_rid, 'Active', 'Deleted')
+                db.delete(target_r)
+
     db.commit()
     return {'ok': True}
 

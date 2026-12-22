@@ -65,6 +65,7 @@ import {
   runTenderAnalysisApi,
   submitKnowledgeApi,
   syncBackendRbac,
+  fetchBackendRbacApi,
   registerRbacResyncHandler,
   loginWithCredentialsApi,
   updateBidderCriterionApi,
@@ -111,7 +112,7 @@ import {
   User,
 } from '../types';
 
-const STORAGE_KEY = 'gel_tca_clean_v7';
+const STORAGE_KEY = 'gel_tca_clean_v8';
 const SA_MIGRATION_KEY = 'gel_tca_migrated_sa_dept_dash_v1';
 const TM_MIGRATION_KEY = 'gel_tca_migrated_tender_single_nav_v1';
 const KB_MIGRATION_KEY = 'gel_tca_migrated_kb_library_v1';
@@ -774,11 +775,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return;
       }
 
-      await syncBackendRbac({ departments, roles, users }).catch((err) => {
-        console.warn('RBAC sync warning:', err);
-      });
-
-      const [tRes, kbRes, fRes, hRes, bRes, wTaskRes, wAudRes, dashRes] = await Promise.allSettled([
+      const [rbacRes, tRes, kbRes, fRes, hRes, bRes, wTaskRes, wAudRes, dashRes] = await Promise.allSettled([
+        fetchBackendRbacApi(effectiveUser.id),
         fetchTendersFromApi(effectiveUser.id),
         fetchKnowledgeDocsFromApi(effectiveUser.id),
         fetchScopedFindingsApi(effectiveUser.id),
@@ -788,6 +786,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         fetchWorkflowAuditLogsApi(effectiveUser.id),
         fetchDashboardSummaryApi(effectiveUser.id),
       ]);
+      if (rbacRes.status === 'fulfilled') {
+        const dbDepts = rbacRes.value.departments;
+        const dbRoles = rbacRes.value.roles;
+        const dbUsers = rbacRes.value.users;
+        setDepartments((prev) =>
+          dbDepts.map((d) => {
+            const existing = prev.find((cur) => cur.id === d.id);
+            return existing ? { ...existing, ...d, members: existing.members } : d;
+          }),
+        );
+        if (dbRoles.length > 0) setRoles(dbRoles);
+        if (dbUsers.length > 0) setUsers(dbUsers);
+      }
       if (tRes.status === 'fulfilled') {
         setTenders(tRes.value.items);
       }
@@ -815,7 +826,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       setBackendOnline(false);
     }
-  }, [isAuthenticated, effectiveUser.id, departments, roles, users]);
+  }, [isAuthenticated, effectiveUser.id]);
 
   useEffect(() => {
     refreshBackendData();
@@ -1266,7 +1277,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       notify('Cannot delete currently logged-in Super Admin account.', 'warning');
       return false;
     }
-    setUsers((prev) => prev.filter((u) => u.id !== userId));
+    const nextUsers = users.filter((u) => u.id !== userId);
+    setUsers(nextUsers);
+    latestRbacRef.current = { departments, roles, users: nextUsers };
+    if (backendOnline) {
+      syncBackendRbac({ departments, roles, users: nextUsers, deletedUserIds: [userId] }).catch((err) => {
+        notify(`Database delete sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(`Deleted User "${target.name}"`, target.employeeCode, 'dept-elec', 'Administration', 'Active', 'Deleted', 'admin');
     notify(`Removed user ${target.name}`, 'info');
     return true;
@@ -1280,7 +1298,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       description: payload.description,
       permissions: payload.permissions,
     };
-    setRoles((prev) => [...prev, newRole]);
+    const nextRoles = [...roles, newRole];
+    setRoles(nextRoles);
+    latestRbacRef.current = { departments, roles: nextRoles, users };
+    if (backendOnline) {
+      syncBackendRbac({ departments, roles: nextRoles, users }).catch((err) => {
+        notify(`Database role sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(`Created Role "${newRole.name}"`, newRole.id, 'dept-elec', 'Administration', 'New', `${newRole.permissions.length} menu rules`, 'admin');
     notify(`Created role "${newRole.name}"`, 'success');
     return true;
@@ -1294,7 +1319,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     const target = roles.find((r) => r.id === roleId);
     if (!target) return false;
-    setRoles((prev) => prev.map((r) => (r.id === roleId ? { ...r, ...updates } : r)));
+    const nextRoles = roles.map((r) => (r.id === roleId ? { ...r, ...updates } : r));
+    setRoles(nextRoles);
+    latestRbacRef.current = { departments, roles: nextRoles, users };
+    if (backendOnline) {
+      syncBackendRbac({ departments, roles: nextRoles, users }).catch((err) => {
+        notify(`Database role sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(
       `Updated Role Permissions "${updates.name ?? target.name}"`,
       target.id,
@@ -1315,8 +1347,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       notify('Super Administrator role cannot be deleted.', 'warning');
       return false;
     }
-    setRoles((prev) => prev.filter((r) => r.id !== roleId));
-    setUsers((prev) => prev.map((u) => ({ ...u, roleIds: u.roleIds.filter((id) => id !== roleId) })));
+    const nextRoles = roles.filter((r) => r.id !== roleId);
+    const nextUsers = users.map((u) => ({ ...u, roleIds: u.roleIds.filter((id) => id !== roleId) }));
+    setRoles(nextRoles);
+    setUsers(nextUsers);
+    latestRbacRef.current = { departments, roles: nextRoles, users: nextUsers };
+    if (backendOnline) {
+      syncBackendRbac({ departments, roles: nextRoles, users: nextUsers, deletedRoleIds: [roleId] }).catch((err) => {
+        notify(`Database role delete failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(`Deleted Role "${target.name}"`, target.id, 'dept-elec', 'Administration', 'Active', 'Deleted', 'admin');
     notify(`Deleted role "${target.name}"`, 'info');
     return true;
@@ -1336,7 +1376,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       monthlyTrend: [40, 45, 50, 55, 60, 65],
       members: [{ id: `m-${Date.now()}`, name: payload.headName, role: 'Department Head', designation: 'Head', activeTenders: 0, pendingReviews: 0 }],
     };
-    setDepartments((prev) => [...prev, newDept]);
+    const nextDepts = [...departments, newDept];
+    setDepartments(nextDepts);
+    latestRbacRef.current = { departments: nextDepts, roles, users };
+    if (backendOnline) {
+      syncBackendRbac({ departments: nextDepts, roles, users }).catch((err) => {
+        notify(`Database department sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(`Created Department "${newDept.name}"`, newDept.code, newDept.id, newDept.name, 'New', 'Active', 'admin');
     notify(`Created department ${newDept.name}`, 'success');
     return true;
@@ -1346,7 +1393,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!assertAction('admin-departments', 'edit')) return false;
     const target = departments.find((d) => d.id === deptId);
     if (!target) return false;
-    setDepartments((prev) => prev.map((d) => (d.id === deptId ? { ...d, ...updates } : d)));
+    const nextDepts = departments.map((d) => (d.id === deptId ? { ...d, ...updates } : d));
+    setDepartments(nextDepts);
+    latestRbacRef.current = { departments: nextDepts, roles, users };
+    if (backendOnline) {
+      syncBackendRbac({ departments: nextDepts, roles, users }).catch((err) => {
+        notify(`Database department sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(`Updated Department "${target.name}"`, target.code, deptId, target.name, target.active ? 'Active' : 'Inactive', (updates.active ?? target.active) ? 'Active' : 'Inactive', 'admin');
     notify(`Updated department ${updates.name ?? target.name}`, 'success');
     return true;
