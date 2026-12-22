@@ -12,7 +12,15 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.logging_config import logger
-from app.database import Base, SessionLocal, engine, ensure_pgvector_extension, get_db
+from app.database import (
+    Base,
+    SessionLocal,
+    engine,
+    ensure_pgvector_extension,
+    ensure_schema_columns,
+    get_db,
+    startup_migration_lock,
+)
 from app.models import AuditLogModel, DepartmentModel, RoleModel, UserModel
 from app.routers import analysis, bidders, knowledge, policy_applicability, rag, tenders, workflow
 from app.schemas import IntegrationStatusResponse
@@ -29,13 +37,15 @@ from app.services.metrics import (
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    ensure_pgvector_extension()
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed_database(db)
-    finally:
-        db.close()
+    with startup_migration_lock():
+        ensure_pgvector_extension()
+        Base.metadata.create_all(bind=engine)
+        ensure_schema_columns()
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
     yield
 
 

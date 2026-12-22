@@ -11,7 +11,14 @@ import time
 
 from app.config import get_settings
 from app.core.logging_config import logger
-from app.database import Base, SessionLocal, engine, ensure_pgvector_extension
+from app.database import (
+    Base,
+    SessionLocal,
+    engine,
+    ensure_pgvector_extension,
+    ensure_schema_columns,
+    startup_migration_lock,
+)
 from app.models import (
     DocumentExtractionModel,
     KnowledgeVersionModel,
@@ -114,8 +121,10 @@ def run_worker_once() -> int:
 
 def main() -> None:
     settings = get_settings()
-    ensure_pgvector_extension()
-    Base.metadata.create_all(bind=engine)
+    with startup_migration_lock():
+        ensure_pgvector_extension()
+        Base.metadata.create_all(bind=engine)
+        ensure_schema_columns()
 
     def _handle_sig(_signum, _frame):
         _STOP_EVENT.set()
