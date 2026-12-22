@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
-  Sparkles,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -46,7 +45,6 @@ export const ComplianceAnalysis: React.FC = () => {
     accessibleDepartments,
     effectiveUser,
     backendOnline,
-    integrationStatus,
     scopedTenders,
     scopedFindings,
     scopedKnowledgeBase,
