@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from app.core.security import hash_password
 from app.models import RoleModel, UserModel
 
 ALL_MENU_PERMISSIONS = [
@@ -39,8 +40,27 @@ def seed_database(db: Session) -> None:
     """
     Seeds strictly the Super Administrator role and user account with zero dummy
     departments, policies, tenders, bidders, findings, or tasks.
+    Ensures superadmin@gujarat-energy.com and its password hash exist even when
+    upgrading a pre-existing database.
     """
     if db.query(UserModel).count() > 0:
+        existing_super = db.query(UserModel).filter(UserModel.id == 'usr-super').first()
+        if existing_super:
+            changed = False
+            if existing_super.email in ('r.mehta@gujarat-energy.com', ''):
+                conflict = (
+                    db.query(UserModel)
+                    .filter(UserModel.email.ilike('superadmin@gujarat-energy.com'), UserModel.id != 'usr-super')
+                    .first()
+                )
+                if not conflict:
+                    existing_super.email = 'superadmin@gujarat-energy.com'
+                    changed = True
+            if not existing_super.password_hash:
+                existing_super.password_hash = hash_password('Admin@147852')
+                changed = True
+            if changed:
+                db.commit()
         return
 
     super_role = RoleModel(
@@ -56,13 +76,14 @@ def seed_database(db: Session) -> None:
         id='usr-super',
         name='Rajeshwar Mehta',
         title='Super Administrator — Procurement Governance',
-        email='r.mehta@gujarat-energy.com',
+        email='superadmin@gujarat-energy.com',
         initials='RM',
         employee_code='GEL-1002',
         department_ids_json=[],
         role_ids_json=['role-super-admin'],
         status='active',
         org_wide_access=True,
+        password_hash=hash_password('Admin@147852'),
     )
     db.add(super_user)
     db.commit()

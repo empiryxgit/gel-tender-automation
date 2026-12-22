@@ -30,10 +30,17 @@ import {
 
 const API_BASE = '/api/v1';
 
+let rbacResyncHandler: (() => Promise<boolean>) | null = null;
+
+export function registerRbacResyncHandler(handler: () => Promise<boolean>): void {
+  rbacResyncHandler = handler;
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   userId?: string,
+  hasRetriedUnknownUser = false,
 ): Promise<T> {
   const headers = new Headers(options.headers);
   if (userId) {
@@ -64,6 +71,18 @@ async function apiRequest<T>(
     } catch {
       // ignore non-json error bodies
     }
+    if (
+      res.status === 401 &&
+      !hasRetriedUnknownUser &&
+      path !== '/system/sync-rbac' &&
+      rbacResyncHandler &&
+      /Unknown user/i.test(detail)
+    ) {
+      const synced = await rbacResyncHandler().catch(() => false);
+      if (synced) {
+        return apiRequest<T>(path, options, userId, true);
+      }
+    }
     throw new Error(detail);
   }
   return res.json() as Promise<T>;
@@ -73,10 +92,36 @@ export async function fetchIntegrationStatus(): Promise<IntegrationStatus> {
   return apiRequest<IntegrationStatus>('/system/integrations');
 }
 
-export async function syncBackendRbac(payload: {
+export interface LoginAuthResponse {
+  ok: boolean;
+  user: User;
+  users: User[];
+  roles: Role[];
+  departments: Department[];
+}
+
+export async function loginWithCredentialsApi(
+  identifier: string,
+  password: string,
+): Promise<LoginAuthResponse> {
+  return apiRequest<LoginAuthResponse>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier, password }),
+  });
+}
+
+export async function fetchBackendRbacApi(userId: string): Promise<{
   departments: Department[];
   roles: Role[];
   users: User[];
+}> {
+  return apiRequest('/system/rbac', {}, userId);
+}
+
+export async function syncBackendRbac(payload: {
+  departments: Department[];
+  roles: Role[];
+  users: Array<User & { password?: string }>;
 }): Promise<void> {
   await apiRequest('/system/sync-rbac', {
     method: 'POST',

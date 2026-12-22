@@ -13,43 +13,29 @@ import { GelLogo } from '../ui/Badges';
 import { ComplianceHeroVector } from '../ui/ComplianceHeroVector';
 
 export const LoginPage: React.FC = () => {
-  const { users, loginAsUser, resetDemoData, notify } = useAppState();
+  const { authenticateUser, resetDemoData, notify } = useAppState();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = identifier.trim().toLowerCase();
-
-    // Match by email, employee code, or name if entered; otherwise sign directly into default active dashboard user
-    const matched = cleaned
-      ? users.find(
-          (u) =>
-            u.email.toLowerCase() === cleaned ||
-            u.employeeCode.toLowerCase() === cleaned ||
-            u.name.toLowerCase() === cleaned,
-        )
-      : undefined;
-
-    const targetUser =
-      matched ??
-      users.find((u) => u.id === 'usr-super' && u.status === 'active') ??
-      users.find((u) => u.status === 'active') ??
-      users[0];
-
-    if (!targetUser) {
-      setLoginError('No configured users found.');
+    const cleaned = identifier.trim();
+    if (!cleaned || !password) {
+      setLoginError('Please enter both your Corporate Email / Employee ID and Password.');
       return;
     }
 
-    const res = loginAsUser(targetUser.id);
+    setIsSubmitting(true);
+    setLoginError(null);
+    const res = await authenticateUser(cleaned, password);
+    setIsSubmitting(false);
+
     if (!res.ok) {
-      setLoginError(res.error ?? 'Access denied.');
-    } else {
-      setLoginError(null);
+      setLoginError(res.error ?? 'Authentication failed. Please check your credentials.');
     }
   };
 
@@ -129,7 +115,8 @@ export const LoginPage: React.FC = () => {
                   className="input"
                   type="text"
                   autoComplete="username"
-                  placeholder="name@gujarat-energy.com"
+                  required
+                  placeholder="superadmin@gujarat-energy.com"
                   style={{ paddingLeft: 38, height: 42 }}
                   value={identifier}
                   onChange={(e) => {
@@ -150,7 +137,7 @@ export const LoginPage: React.FC = () => {
                 </label>
                 <button
                   type="button"
-                  onClick={() => notify('Stage 1 Prototype: Password recovery is simulated. Enter your email & any password to sign in.', 'info')}
+                  onClick={() => notify('Contact your GEL Super Administrator to reset your account password.', 'info')}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -171,6 +158,7 @@ export const LoginPage: React.FC = () => {
                   className="input"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
+                  required
                   placeholder="Enter your password"
                   style={{ paddingLeft: 38, paddingRight: 38, height: 42 }}
                   value={password}
@@ -225,8 +213,13 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
 
-            <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%', height: 44 }}>
-              Sign In
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="btn btn-primary btn-lg"
+              style={{ width: '100%', height: 44 }}
+            >
+              {isSubmitting ? 'Signing In...' : 'Sign In'}
               <ArrowRight size={16} />
             </button>
           </form>

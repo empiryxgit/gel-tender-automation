@@ -201,3 +201,119 @@ def test_swagger_and_core_endpoints_return_200() -> None:
         ):
             resp = client.get(path, headers=headers)
             assert resp.status_code == 200, f'{path} returned {resp.status_code}: {resp.text}'
+
+
+def test_sync_rbac_resolves_duplicate_email_emp_code_and_dept_code() -> None:
+    with TestClient(app) as client:
+        # Step 1: Seed an earlier user & department with code ELE and email mitul@empiryx.com
+        r1 = client.post(
+            '/api/v1/system/sync-rbac',
+            json={
+                'departments': [{'id': 'dept-old-ele', 'code': 'ELE', 'name': 'Electrical Old', 'headName': 'H1', 'active': True}],
+                'roles': [{'id': 'role-custom', 'name': 'Custom Officer', 'permissions': [{'menuId': 'tender-list', 'actions': ['view', 'edit']}]}],
+                'users': [{
+                    'id': 'usr-old-mitul',
+                    'name': 'Mitul Old',
+                    'title': 'Officer',
+                    'email': 'mitul@empiryx.com',
+                    'employeeCode': 'GEL-1660',
+                    'departmentIds': ['dept-old-ele'],
+                    'roleIds': ['role-custom'],
+                    'status': 'active',
+                    'orgWideAccess': False,
+                }],
+            },
+        )
+        assert r1.status_code == 200
+
+        # Step 2: Sync a replacement user/dept with the SAME email/employeeCode/dept code (re-created user ID)
+        r2 = client.post(
+            '/api/v1/system/sync-rbac',
+            json={
+                'departments': [{'id': 'dept-new-ele', 'code': 'ELE', 'name': 'Electrical New', 'headName': 'H2', 'active': True}],
+                'roles': [{'id': 'role-custom', 'name': 'Custom Officer', 'permissions': [{'menuId': 'tender-list', 'actions': ['view', 'edit']}]}],
+                'users': [{
+                    'id': 'usr-1797923876440',
+                    'name': 'Mitul New',
+                    'title': 'Officer',
+                    'email': 'mitul@empiryx.com',
+                    'employeeCode': 'GEL-1660',
+                    'departmentIds': ['dept-new-ele'],
+                    'roleIds': ['role-custom'],
+                    'status': 'active',
+                    'orgWideAccess': False,
+                }],
+            },
+        )
+        assert r2.status_code == 200
+
+        # Newly synced user must now authenticate cleanly via X-User-Id
+        tenders_resp = client.get('/api/v1/tenders', headers={'X-User-Id': 'usr-1797923876440'})
+        assert tenders_resp.status_code == 200, tenders_resp.text
+
+
+def test_dynamic_login_superadmin_and_created_user() -> None:
+    from app.database import SessionLocal
+    from app.models import UserModel
+    from app.seed import seed_database
+
+    with TestClient(app) as client:
+        # Simulate legacy DB row without password hash and confirm seed_database upgrades it
+        db = SessionLocal()
+        try:
+            super_u = db.query(UserModel).filter(UserModel.id == 'usr-super').first()
+            assert super_u is not None
+            super_u.email = 'r.mehta@gujarat-energy.com'
+            super_u.password_hash = ''
+            db.commit()
+            seed_database(db)
+            db.refresh(super_u)
+            assert super_u.email == 'superadmin@gujarat-energy.com'
+            assert super_u.password_hash.startswith('pbkdf2_sha256$')
+        finally:
+            db.close()
+
+        # Empty or wrong password must fail (no direct sign-in bypass)
+        empty_res = client.post('/api/v1/auth/login', json={'identifier': 'superadmin@gujarat-energy.com', 'password': ''})
+        assert empty_res.status_code == 400
+
+        bad_res = client.post('/api/v1/auth/login', json={'identifier': 'superadmin@gujarat-energy.com', 'password': 'WrongPassword'})
+        assert bad_res.status_code == 401
+
+        # Superadmin login succeeds with configured password
+        ok_res = client.post('/api/v1/auth/login', json={'identifier': 'superadmin@gujarat-energy.com', 'password': 'Admin@147852'})
+        assert ok_res.status_code == 200
+        body = ok_res.json()
+        assert body['user']['id'] == 'usr-super'
+        assert 'password_hash' not in body['user']
+
+        # Superadmin creates a new user with an initial password
+        sync_res = client.post(
+            '/api/v1/system/sync-rbac',
+            headers={'X-User-Id': 'usr-super'},
+            json={
+                'departments': [{'id': 'dept-elec-dyn', 'code': 'EL1', 'name': 'Electrical Dyn', 'headName': 'H', 'active': True}],
+                'roles': [{'id': 'role-po-dyn', 'name': 'PO Dyn', 'permissions': [{'menuId': 'tender-list', 'actions': ['view']}]}],
+                'users': [
+                    body['user'],
+                    {
+                        'id': 'usr-dyn-created',
+                        'name': 'Meera Patel',
+                        'title': 'Procurement Officer',
+                        'email': 'meera.patel@gujarat-energy.com',
+                        'employeeCode': 'GEL-2501',
+                        'departmentIds': ['dept-elec-dyn'],
+                        'roleIds': ['role-po-dyn'],
+                        'status': 'active',
+                        'orgWideAccess': False,
+                        'password': 'UserPass@2026',
+                    },
+                ],
+            },
+        )
+        assert sync_res.status_code == 200
+
+        # Newly created user logs in dynamically with their credentials
+        user_login = client.post('/api/v1/auth/login', json={'identifier': 'meera.patel@gujarat-energy.com', 'password': 'UserPass@2026'})
+        assert user_login.status_code == 200
+        assert user_login.json()['user']['id'] == 'usr-dyn-created'

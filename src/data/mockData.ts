@@ -31,7 +31,7 @@ export const INITIAL_USERS: User[] = [
     id: 'usr-super',
     name: 'Rajeshwar Mehta',
     title: 'Super Administrator — Procurement Governance',
-    email: 'r.mehta@gujarat-energy.com',
+    email: 'superadmin@gujarat-energy.com',
     initials: 'RM',
     employeeCode: 'GEL-1002',
     departmentIds: [],

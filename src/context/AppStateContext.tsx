@@ -65,6 +65,8 @@ import {
   runTenderAnalysisApi,
   submitKnowledgeApi,
   syncBackendRbac,
+  registerRbacResyncHandler,
+  loginWithCredentialsApi,
   updateBidderCriterionApi,
   updateFindingReviewApi,
   updateKnowledgeApplicabilityApi,
@@ -283,6 +285,11 @@ function getInitialPersistedState(): PersistedState {
           }
           return doc;
         });
+        const migratedUsers: User[] = parsed.users.map((u) =>
+          u.id === 'usr-super' && u.email === 'r.mehta@gujarat-energy.com'
+            ? { ...u, email: 'superadmin@gujarat-energy.com' }
+            : u,
+        );
         return {
           isAuthenticated: Boolean(parsed.isAuthenticated),
           loggedInUserId: parsed.loggedInUserId ?? INITIAL_USERS[0].id,
@@ -290,7 +297,7 @@ function getInitialPersistedState(): PersistedState {
           activeRoute: safeRoute,
           selectedDepartmentId: parsed.selectedDepartmentId ?? 'ALL',
           selectedTenderId: parsed.selectedTenderId ?? INITIAL_TENDERS[0]?.id ?? '',
-          users: parsed.users,
+          users: migratedUsers,
           roles: migratedRoles,
           departments: parsed.departments,
           tenders: parsed.tenders,
@@ -393,6 +400,7 @@ interface AppStateContextValue {
   canAccessDept: (departmentId: string) => boolean;
 
   // Session & Navigation
+  authenticateUser: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginAsUser: (userId: string) => { ok: boolean; error?: string };
   logout: () => void;
   switchDemoUser: (userId: string) => void;
@@ -404,8 +412,8 @@ interface AppStateContextValue {
   resetDemoData: () => void;
 
   // Super Admin CRUD
-  createUser: (payload: Omit<User, 'id' | 'initials'>) => boolean;
-  updateUser: (userId: string, updates: Partial<User>) => boolean;
+  createUser: (payload: Omit<User, 'id' | 'initials'> & { password?: string }) => boolean;
+  updateUser: (userId: string, updates: Partial<User> & { password?: string }) => boolean;
   deleteUser: (userId: string) => boolean;
   createRole: (payload: { name: string; description: string; permissions: MenuPermission[] }) => boolean;
   updateRole: (roleId: string, updates: Partial<Role>) => boolean;
@@ -742,13 +750,33 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const isPreviewMode = Boolean(previewUser && loggedInUser.orgWideAccess);
   const effectiveUser = previewUser && isPreviewMode ? previewUser : loggedInUser;
 
+  const latestRbacRef = React.useRef({ departments, roles, users });
+  latestRbacRef.current = { departments, roles, users };
+
+  React.useEffect(() => {
+    registerRbacResyncHandler(async () => {
+      try {
+        await syncBackendRbac(latestRbacRef.current);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }, []);
+
   const refreshBackendData = React.useCallback(async () => {
     try {
       const statusRes = await fetchIntegrationStatus();
       setIntegrationStatus(statusRes);
       setBackendOnline(true);
 
-      await syncBackendRbac({ departments, roles, users }).catch(() => undefined);
+      if (!isAuthenticated) {
+        return;
+      }
+
+      await syncBackendRbac({ departments, roles, users }).catch((err) => {
+        console.warn('RBAC sync warning:', err);
+      });
 
       const [tRes, kbRes, fRes, hRes, bRes, wTaskRes, wAudRes, dashRes] = await Promise.allSettled([
         fetchTendersFromApi(effectiveUser.id),
@@ -787,7 +815,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       setBackendOnline(false);
     }
-  }, [effectiveUser.id, departments, roles, users]);
+  }, [isAuthenticated, effectiveUser.id, departments, roles, users]);
 
   useEffect(() => {
     refreshBackendData();
@@ -1026,6 +1054,46 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     window.location.hash = route;
   };
 
+  const authenticateUser = async (identifier: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await loginWithCredentialsApi(identifier, password);
+      setBackendOnline(true);
+
+      const nextDepts: Department[] =
+        res.departments && res.departments.length > 0
+          ? res.departments.map((d) => {
+              const existing = departments.find((cur) => cur.id === d.id);
+              return existing ? { ...existing, ...d, members: existing.members } : d;
+            })
+          : departments;
+      const nextRoles: Role[] = res.roles && res.roles.length > 0 ? res.roles : roles;
+      const nextUsers: User[] = res.users && res.users.length > 0 ? res.users : users;
+
+      setDepartments(nextDepts);
+      setRoles(nextRoles);
+      setUsers(nextUsers);
+      latestRbacRef.current = { departments: nextDepts, roles: nextRoles, users: nextUsers };
+
+      const targetPerms = calculateEffectivePermissions(res.user, nextRoles);
+      const defaultRoute = getDefaultRouteForUser(targetPerms);
+      setLoggedInUserId(res.user.id);
+      setPreviewUserId(null);
+      setIsAuthenticated(true);
+      setSelectedDepartmentId(
+        res.user.orgWideAccess || res.user.departmentIds.length > 1
+          ? 'ALL'
+          : res.user.departmentIds[0] ?? 'ALL',
+      );
+      setActiveRoute(defaultRoute);
+      window.location.hash = defaultRoute;
+      notify(`Signed in as ${res.user.name}`, 'success');
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Authentication failed.';
+      return { ok: false, error: msg };
+    }
+  };
+
   const loginAsUser = (userId: string): { ok: boolean; error?: string } => {
     const target = users.find((u) => u.id === userId);
     if (!target) return { ok: false, error: 'User not found.' };
@@ -1116,14 +1184,26 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // --- Super Admin CRUD ---
-  const createUser = (payload: Omit<User, 'id' | 'initials'>): boolean => {
+  const createUser = (payload: Omit<User, 'id' | 'initials'> & { password?: string }): boolean => {
     if (!assertAction('admin-users', 'create')) return false;
+    const { password: rawPassword, ...userFields } = payload;
     const newUser: User = {
-      ...payload,
+      ...userFields,
       id: `usr-${Date.now()}`,
-      initials: makeInitials(payload.name),
+      initials: makeInitials(userFields.name),
     };
-    setUsers((prev) => [newUser, ...prev]);
+    const nextUsers = [newUser, ...users];
+    setUsers(nextUsers);
+    latestRbacRef.current = { departments, roles, users: nextUsers };
+    if (backendOnline) {
+      syncBackendRbac({
+        departments,
+        roles,
+        users: [{ ...newUser, password: rawPassword }, ...users],
+      }).catch((err) => {
+        notify(`Database user sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
     appendAudit(
       `Created User "${newUser.name}" (${newUser.status})`,
       newUser.employeeCode,
@@ -1137,35 +1217,45 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return true;
   };
 
-  const updateUser = (userId: string, updates: Partial<User>): boolean => {
+  const updateUser = (userId: string, updates: Partial<User> & { password?: string }): boolean => {
     if (!assertAction('admin-users', 'edit')) return false;
     const target = users.find((u) => u.id === userId);
     if (!target) return false;
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === userId
-          ? {
-              ...u,
-              ...updates,
-              initials: updates.name ? makeInitials(updates.name) : u.initials,
-            }
-          : u,
-      ),
+    const { password: rawPassword, ...userUpdates } = updates;
+    const nextUsers = users.map((u) =>
+      u.id === userId
+        ? {
+            ...u,
+            ...userUpdates,
+            initials: userUpdates.name ? makeInitials(userUpdates.name) : u.initials,
+          }
+        : u,
     );
-    if (previewUserId === userId && updates.status === 'inactive') {
+    setUsers(nextUsers);
+    latestRbacRef.current = { departments, roles, users: nextUsers };
+    if (backendOnline) {
+      syncBackendRbac({
+        departments,
+        roles,
+        users: nextUsers.map((u) => (u.id === userId && rawPassword ? { ...u, password: rawPassword } : u)),
+      }).catch((err) => {
+        notify(`Database user sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      });
+    }
+    if (previewUserId === userId && userUpdates.status === 'inactive') {
       setPreviewUserId(null);
       notify(`Preview exited because ${target.name} was deactivated.`, 'warning');
     }
     appendAudit(
       `Updated User "${target.name}"`,
       target.employeeCode,
-      (updates.departmentIds ?? target.departmentIds)[0] ?? 'dept-elec',
-      (updates.departmentIds ?? target.departmentIds).map((id) => departments.find((d) => d.id === id)?.name ?? id).join(', ') || 'All',
+      (userUpdates.departmentIds ?? target.departmentIds)[0] ?? 'dept-elec',
+      (userUpdates.departmentIds ?? target.departmentIds).map((id) => departments.find((d) => d.id === id)?.name ?? id).join(', ') || 'All',
       `${target.status} / ${target.roleIds.length} roles`,
-      `${updates.status ?? target.status} / ${(updates.roleIds ?? target.roleIds).length} roles`,
+      `${userUpdates.status ?? target.status} / ${(userUpdates.roleIds ?? target.roleIds).length} roles`,
       'admin',
     );
-    notify(`Updated user ${updates.name ?? target.name}`, 'success');
+    notify(`Updated user ${userUpdates.name ?? target.name}`, 'success');
     return true;
   };
 
@@ -3239,6 +3329,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         canViewMenu,
         canDo,
         canAccessDept,
+        authenticateUser,
         loginAsUser,
         logout,
         switchDemoUser,

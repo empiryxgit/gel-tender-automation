@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
+import hashlib
+import hmac
+import secrets
 from typing import Any
 
 from fastapi import Depends, Header, HTTPException, status
@@ -10,6 +13,40 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models import AuditLogModel, DepartmentModel, RoleModel, UserModel
+
+_PBKDF2_ITERATIONS = 260_000
+
+
+def hash_password(plain_password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        'sha256',
+        plain_password.encode('utf-8'),
+        salt.encode('utf-8'),
+        _PBKDF2_ITERATIONS,
+    ).hex()
+    return f'pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt}${digest}'
+
+
+def verify_password(plain_password: str, stored_hash: str) -> bool:
+    if not plain_password or not stored_hash:
+        return False
+    parts = stored_hash.split('$')
+    if len(parts) != 4 or parts[0] != 'pbkdf2_sha256':
+        return False
+    try:
+        iterations = int(parts[1])
+    except ValueError:
+        return False
+    salt = parts[2]
+    expected_hex = parts[3]
+    computed_hex = hashlib.pbkdf2_hmac(
+        'sha256',
+        plain_password.encode('utf-8'),
+        salt.encode('utf-8'),
+        iterations,
+    ).hex()
+    return hmac.compare_digest(computed_hex, expected_hex)
 
 
 def now_label() -> str:

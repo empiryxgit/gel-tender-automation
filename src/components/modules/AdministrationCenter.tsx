@@ -6,6 +6,7 @@ import {
   Download,
   Edit3,
   Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Plus,
@@ -71,6 +72,8 @@ export const AdministrationCenter: React.FC = () => {
   const [uOrgWide, setUOrgWide] = useState(false);
   const [uDeptIds, setUDeptIds] = useState<string[]>([]);
   const [uRoleIds, setURoleIds] = useState<string[]>([]);
+  const [uPassword, setUPassword] = useState('');
+  const [showUPassword, setShowUPassword] = useState(false);
 
   // --- Role Editor State ---
   const [selectedRoleId, setSelectedRoleId] = useState<string>(roles[3]?.id ?? roles[0]?.id ?? '');
@@ -115,6 +118,8 @@ export const AdministrationCenter: React.FC = () => {
     setUOrgWide(false);
     setUDeptIds(departments[0] ? [departments[0].id] : []);
     setURoleIds(roles[0] ? [roles[0].id] : []);
+    setUPassword('');
+    setShowUPassword(false);
     setUserModalOpen(true);
   };
 
@@ -128,12 +133,18 @@ export const AdministrationCenter: React.FC = () => {
     setUOrgWide(Boolean(user.orgWideAccess));
     setUDeptIds([...user.departmentIds]);
     setURoleIds([...user.roleIds]);
+    setUPassword('');
+    setShowUPassword(false);
     setUserModalOpen(true);
   };
 
   const handleSaveUser = (e: React.FormEvent) => {
     e.preventDefault();
     if (!uName.trim()) return;
+    if (!editingUser && uPassword.trim().length < 6) {
+      notify('Please set an initial password of at least 6 characters for the new user.', 'warning');
+      return;
+    }
     const emailVal = uEmail.trim() || `${uName.toLowerCase().replace(/\s+/g, '.')}@gujarat-energy.com`;
     if (editingUser) {
       updateUser(editingUser.id, {
@@ -145,6 +156,7 @@ export const AdministrationCenter: React.FC = () => {
         orgWideAccess: uOrgWide,
         departmentIds: uDeptIds,
         roleIds: uRoleIds,
+        password: uPassword.trim() || undefined,
       });
     } else {
       createUser({
@@ -156,8 +168,10 @@ export const AdministrationCenter: React.FC = () => {
         orgWideAccess: uOrgWide,
         departmentIds: uDeptIds,
         roleIds: uRoleIds,
+        password: uPassword.trim(),
       });
     }
+    setUPassword('');
     setUserModalOpen(false);
   };
 
@@ -898,6 +912,41 @@ export const AdministrationCenter: React.FC = () => {
                 <option value="active">Active</option>
                 <option value="inactive">Inactive (Login Blocked)</option>
               </select>
+            </div>
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              {editingUser ? 'Reset Login Password (Optional)' : 'Initial Login Password *'}
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                className="input"
+                type={showUPassword ? 'text' : 'password'}
+                value={uPassword}
+                onChange={(e) => setUPassword(e.target.value)}
+                minLength={!editingUser ? 6 : undefined}
+                required={!editingUser}
+                placeholder={editingUser ? 'Leave blank to keep existing password' : 'Minimum 6 characters'}
+                style={{ paddingRight: 38 }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowUPassword((v) => !v)}
+                aria-label={showUPassword ? 'Hide password' : 'Show password'}
+                style={{
+                  position: 'absolute',
+                  right: 10,
+                  top: 8,
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: 4,
+                }}
+              >
+                {showUPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
             </div>
           </div>
 

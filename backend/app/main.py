@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.logging_config import logger
+from app.core.security import UserContext, get_current_user_ctx, hash_password, verify_password
 from app.database import (
     Base,
     SessionLocal,
@@ -253,6 +254,152 @@ def integration_status():
     )
 
 
+def _serialize_user(u: UserModel) -> dict[str, Any]:
+    return {
+        'id': u.id,
+        'name': u.name,
+        'title': u.title,
+        'email': u.email,
+        'initials': u.initials,
+        'employeeCode': u.employee_code,
+        'departmentIds': u.department_ids_json or [],
+        'roleIds': u.role_ids_json or [],
+        'status': u.status,
+        'orgWideAccess': u.org_wide_access,
+    }
+
+
+def _serialize_rbac_directory(db: Session) -> dict[str, Any]:
+    depts = db.query(DepartmentModel).order_by(DepartmentModel.name.asc()).all()
+    roles = db.query(RoleModel).order_by(RoleModel.name.asc()).all()
+    users = db.query(UserModel).order_by(UserModel.name.asc()).all()
+    return {
+        'departments': [
+            {
+                'id': d.id,
+                'code': d.code,
+                'name': d.name,
+                'headName': d.head_name,
+                'headId': d.head_id,
+                'active': d.active,
+                'lastActivity': 'Live DB',
+                'overdueTasks': 0,
+                'monthlyTrend': [0, 0, 0, 0, 0, 0],
+                'members': [],
+            }
+            for d in depts
+        ],
+        'roles': [
+            {
+                'id': r.id,
+                'name': r.name,
+                'description': r.description,
+                'isSystemDefault': r.is_system_default,
+                'permissions': r.permissions_json or [],
+            }
+            for r in roles
+        ],
+        'users': [_serialize_user(u) for u in users],
+    }
+
+
+@app.post('/api/v1/auth/login', tags=['System & Audit'])
+def authenticate_user_credentials(
+    payload: dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+):
+    identifier = str(payload.get('identifier') or '').strip()
+    password = str(payload.get('password') or '')
+    if not identifier or not password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='Corporate email / Employee ID and password are required.',
+        )
+
+    user = (
+        db.query(UserModel)
+        .filter((UserModel.email.ilike(identifier)) | (UserModel.employee_code.ilike(identifier)))
+        .first()
+    )
+    now_str = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M IST')
+    ts_val = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+    if not user or not verify_password(password, user.password_hash):
+        db.add(
+            AuditLogModel(
+                id=f'aud-{ts_val}-authfail',
+                user_name=user.name if user else identifier[:120],
+                role_label='Authentication',
+                action=f'Failed Sign-In Attempt ({identifier[:120]})',
+                tender_ref='AUTH-LOGIN',
+                department_id='dept-proc',
+                department_name='Security & Identity',
+                timestamp=now_str,
+                previous_status='Unauthenticated',
+                new_status='Invalid Credentials',
+                category='security',
+            )
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail='Invalid corporate email / employee ID or password.',
+        )
+
+    if user.status != 'active':
+        db.add(
+            AuditLogModel(
+                id=f'aud-{ts_val}-inactive',
+                user_name=user.name,
+                role_label='Authentication',
+                action='Blocked Inactive Account Sign-In',
+                tender_ref=user.employee_code,
+                department_id='dept-proc',
+                department_name='Security & Identity',
+                timestamp=now_str,
+                previous_status='Inactive',
+                new_status='Access Denied',
+                category='security',
+            )
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f'Access Denied: Account "{user.name}" is inactive. Contact your Super Administrator.',
+        )
+
+    db.add(
+        AuditLogModel(
+            id=f'aud-{ts_val}-login',
+            user_name=user.name,
+            role_label='Authenticated Session',
+            action=f'Signed In ({user.email})',
+            tender_ref=user.employee_code,
+            department_id=(user.department_ids_json or ['dept-proc'])[0] if (user.department_ids_json) else 'dept-proc',
+            department_name='Security & Identity',
+            timestamp=now_str,
+            previous_status='Signed Out',
+            new_status='Authenticated',
+            category='security',
+        )
+    )
+    db.commit()
+    directory = _serialize_rbac_directory(db)
+    return {
+        'ok': True,
+        'user': _serialize_user(user),
+        **directory,
+    }
+
+
+@app.get('/api/v1/system/rbac', tags=['System & Audit'])
+def get_rbac_directory(
+    _ctx: UserContext = Depends(get_current_user_ctx),
+    db: Session = Depends(get_db),
+):
+    return _serialize_rbac_directory(db)
+
+
 @app.post('/api/v1/system/sync-rbac', tags=['System & Audit'])
 def sync_rbac(
     payload: dict[str, Any] = Body(...),
@@ -284,21 +431,46 @@ def sync_rbac(
             )
         )
 
-    for d in payload.get('departments', []):
+    payload_depts = payload.get('departments', [])
+    payload_roles = payload.get('roles', [])
+    payload_users = payload.get('users', [])
+    payload_dept_ids = {d['id'] for d in payload_depts if d.get('id')}
+    payload_user_ids = {u['id'] for u in payload_users if u.get('id')}
+
+    def _safe_dept_code(desired: str, own_id: str) -> str:
+        base = (desired or own_id or 'DEPT').strip().upper()[:24]
+        if not base:
+            base = 'DEPT'
+        conflict = db.query(DepartmentModel).filter(DepartmentModel.code == base, DepartmentModel.id != own_id).first()
+        if conflict and conflict.id not in payload_dept_ids:
+            conflict.code = f'{conflict.code[:18]}_{abs(hash(conflict.id)) % 10000}'[:24]
+            db.flush()
+            conflict = None
+        if not conflict:
+            return base
+        for n in range(1, 50):
+            cand = f'{base[:19]}_{n}'[:24]
+            if not db.query(DepartmentModel).filter(DepartmentModel.code == cand, DepartmentModel.id != own_id).first():
+                return cand
+        return f'D_{abs(hash(own_id)) % 1000000}'[:24]
+
+    for d in payload_depts:
         existing = db.query(DepartmentModel).filter(DepartmentModel.id == d['id']).first()
+        safe_code = _safe_dept_code(d.get('code', d['id']), d['id'])
         if existing:
-            existing.code = d['code']
+            existing.code = safe_code
             existing.name = d['name']
             existing.head_name = d.get('headName', existing.head_name)
             existing.active = d.get('active', True)
         else:
             db.add(DepartmentModel(
-                id=d['id'], code=d['code'], name=d['name'],
+                id=d['id'], code=safe_code, name=d['name'],
                 head_name=d.get('headName', ''), head_id=d.get('headId', ''), active=d.get('active', True),
             ))
-            _audit_perm(f'Created Department ({d["name"]})', d['code'], 'None', 'Active', d['id'])
+            _audit_perm(f'Created Department ({d["name"]})', safe_code, 'None', 'Active', d['id'])
+        db.flush()
 
-    for r in payload.get('roles', []):
+    for r in payload_roles:
         existing = db.query(RoleModel).filter(RoleModel.id == r['id']).first()
         new_perms = r.get('permissions', [])
         if existing:
@@ -318,12 +490,49 @@ def sync_rbac(
                 is_system_default=r.get('isSystemDefault', False), permissions_json=new_perms,
             ))
             _audit_perm(f'Created Role ({r["name"]})', r['id'], 'None', f'{len(new_perms)} menus')
+        db.flush()
 
-    for u in payload.get('users', []):
+    def _resolve_unique_user_fields(desired_email: str, desired_emp_code: str, own_id: str) -> tuple[str, str]:
+        email = (desired_email or f'{own_id}@gujarat-energy.com').strip()
+        emp_code = (desired_emp_code or f'GEL-{abs(hash(own_id)) % 100000:05d}').strip()[:32]
+
+        # Reclaim email/employeeCode owned by stale users no longer in active RBAC directory
+        for stale in db.query(UserModel).filter(
+            UserModel.id != own_id,
+            (UserModel.email.ilike(email)) | (UserModel.employee_code == emp_code),
+        ).all():
+            if stale.id not in payload_user_ids and stale.id != 'usr-super':
+                db.delete(stale)
+        db.flush()
+
+        if db.query(UserModel).filter(UserModel.email.ilike(email), UserModel.id != own_id).first():
+            local, _, domain = email.partition('@')
+            email = f'{local}+{own_id[-6:]}@{domain or "gujarat-energy.com"}'[:180]
+
+        if db.query(UserModel).filter(UserModel.employee_code == emp_code, UserModel.id != own_id).first():
+            emp_code = f'{emp_code[:24]}-{own_id[-6:]}'[:32]
+
+        return email, emp_code
+
+    for u in payload_users:
         existing = db.query(UserModel).filter(UserModel.id == u['id']).first()
         new_roles = u.get('roleIds', [])
         new_depts = u.get('departmentIds', [])
         new_status = u.get('status', 'active')
+        incoming_email = u.get('email', '')
+        if (
+            u['id'] == 'usr-super'
+            and existing
+            and existing.email == 'superadmin@gujarat-energy.com'
+            and incoming_email == 'r.mehta@gujarat-energy.com'
+        ):
+            incoming_email = 'superadmin@gujarat-energy.com'
+        safe_email, safe_emp_code = _resolve_unique_user_fields(
+            incoming_email,
+            u.get('employeeCode', ''),
+            u['id'],
+        )
+        raw_password = str(u.get('password') or '').strip()
         if existing:
             if existing.role_ids_json != new_roles or existing.department_ids_json != new_depts or existing.status != new_status:
                 _audit_perm(
@@ -334,19 +543,24 @@ def sync_rbac(
                 )
             existing.name = u['name']
             existing.title = u.get('title', '')
-            existing.email = u['email']
+            existing.email = safe_email
+            existing.employee_code = safe_emp_code
             existing.department_ids_json = new_depts
             existing.role_ids_json = new_roles
             existing.status = new_status
             existing.org_wide_access = u.get('orgWideAccess', False)
+            if raw_password:
+                existing.password_hash = hash_password(raw_password)
         else:
             db.add(UserModel(
-                id=u['id'], name=u['name'], title=u.get('title', ''), email=u['email'],
-                initials=u.get('initials', 'GU'), employee_code=u.get('employeeCode', u['id']),
+                id=u['id'], name=u['name'], title=u.get('title', ''), email=safe_email,
+                initials=u.get('initials', 'GU'), employee_code=safe_emp_code,
                 department_ids_json=new_depts, role_ids_json=new_roles,
                 status=new_status, org_wide_access=u.get('orgWideAccess', False),
+                password_hash=hash_password(raw_password) if raw_password else '',
             ))
             _audit_perm(f'Provisioned User ({u["name"]})', u['id'], 'None', new_status)
+        db.flush()
     db.commit()
     return {'ok': True}
 

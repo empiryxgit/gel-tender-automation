@@ -60,6 +60,7 @@ class UserModel(Base):
     role_ids_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default='active', nullable=False)
     org_wide_access: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(256), default='', nullable=False)
 
 
 class TenderModel(Base):
