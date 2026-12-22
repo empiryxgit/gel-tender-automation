@@ -44,9 +44,28 @@ def list_indexed_chunk_summary(
     require_permission(db, ctx, 'ai-chat', 'view', resource_ref='RAG-CHUNKS')
     allowed_depts = list(ctx.accessible_department_ids) + ['ALL']
     rows = db.query(DocumentChunkModel).filter(DocumentChunkModel.department_id.in_(allowed_depts)).all()
+    grouped: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        key = (r.owner_doc_id, r.version)
+        entry = grouped.setdefault(
+            key,
+            {
+                'ownerType': r.owner_type,
+                'ownerDocId': r.owner_doc_id,
+                'documentName': r.document_name,
+                'ruleReference': r.rule_reference,
+                'version': r.version,
+                'isCurrentVersion': r.is_current_version,
+                'approvalStatus': r.approval_status,
+                'applicabilityStatus': r.applicability_status,
+                'chunkCount': 0,
+            },
+        )
+        entry['chunkCount'] += 1
     return {
         'totalChunks': len(rows),
         'currentVersionChunks': sum(1 for r in rows if r.is_current_version),
+        'documents': list(grouped.values()),
     }
 
 

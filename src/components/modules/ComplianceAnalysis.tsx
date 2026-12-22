@@ -410,17 +410,7 @@ export const ComplianceAnalysis: React.FC = () => {
           </div>
         </div>
 
-        <div className="ai-notice">
-          <Sparkles size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <strong>
-              {integrationStatus?.azure_openai_configured
-                ? 'Azure OpenAI + Verified Rule Compliance Analysis (Advisory Only):'
-                : 'Deterministic Document & Approved-Rule Engine (Azure OpenAI Inactive — Credentials Not Configured):'}
-            </strong>{' '}
-            Every finding is anchored to extracted source document pages and Approved Knowledge Library rules. Automated checks must not make final procurement decisions — human officer verification is mandatory.
-          </div>
-        </div>
+       
 
         {/* 10-Dimension Compliance Check Cards */}
         <div className="card">

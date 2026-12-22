@@ -29,7 +29,7 @@ SENSITIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r'\b\d{4}\s\d{4}\s\d{4}\b'), '[REDACTED-ID-NUMBER]'),
 ]
 
-MIN_SIMILARITY_THRESHOLD = 0.35
+MIN_SIMILARITY_THRESHOLD = 0.25
 
 
 def detect_prompt_injection(query: str) -> tuple[bool, str | None]:
@@ -69,7 +69,7 @@ def is_chunk_effective_and_valid(chunk: Any, allow_historical_version: bool = Fa
         return False, 'Non-current version filtered'
 
     if getattr(chunk, 'owner_type', '') == 'kb_doc':
-        if getattr(chunk, 'approval_status', '') != 'Approved':
+        if getattr(chunk, 'approval_status', '') not in ('Approved', 'Active'):
             return False, f'Unapproved KB source ({chunk.approval_status}) excluded'
         if getattr(chunk, 'applicability_status', '') == 'Not Applicable':
             return False, 'Not Applicable rule excluded'

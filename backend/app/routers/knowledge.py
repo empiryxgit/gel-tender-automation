@@ -9,6 +9,7 @@ from app.core.security import UserContext, get_current_user_ctx, record_security
 from app.database import get_db
 from app.models import (
     DepartmentModel,
+    DocumentChunkModel,
     DocumentExtractionModel,
     KnowledgeActivityModel,
     KnowledgeApprovalModel,
@@ -117,6 +118,35 @@ def _resolve_dept_id(db: Session, dept_name: str, fallback_dept_ids: set[str]) -
         return next(iter(fallback_dept_ids), 'dept-proc')
     dept = db.query(DepartmentModel).filter(DepartmentModel.name == dept_name).first()
     return dept.id if dept else next(iter(fallback_dept_ids), 'dept-proc')
+
+
+def _sync_kb_chunks_metadata(db: Session, doc: KnowledgeDocumentModel) -> None:
+    """Propagates approval status, applicability, and effective dates to indexed RAG chunks."""
+    dept_norm = (doc.department or '').strip().lower()
+    if dept_norm in ('all departments', 'all', 'organization-wide', 'global', ''):
+        dept_id = 'ALL'
+    else:
+        first_tok = (doc.department or '').split(',')[0].strip()
+        dept = db.query(DepartmentModel).filter(
+            (DepartmentModel.name.ilike(first_tok)) | (DepartmentModel.code.ilike(first_tok))
+        ).first()
+        dept_id = dept.id if dept else 'dept-proc'
+
+    app_status = (doc.applicability_json or {}).get('applicabilityStatus', 'Applicable')
+    db.query(DocumentChunkModel).filter(
+        DocumentChunkModel.owner_type == 'kb_doc',
+        DocumentChunkModel.owner_doc_id == doc.id,
+        DocumentChunkModel.version == doc.version,
+    ).update({
+        'approval_status': doc.approval_status,
+        'applicability_status': app_status,
+        'effective_date': doc.effective_date,
+        'expiry_date': doc.expiry_date,
+        'department_id': dept_id,
+        'department_name': doc.department,
+        'document_name': doc.name,
+        'rule_reference': doc.rule_reference,
+    })
 
 
 def _check_kb_dept_access(db: Session, ctx: UserContext, doc: KnowledgeDocumentModel) -> str:
@@ -439,6 +469,7 @@ def update_knowledge_metadata(
         )
     )
     record_security_or_workflow_audit(db, ctx, f'Edited KB Metadata ({doc.name})', doc.rule_reference, dept_id, doc.approval_status, doc.approval_status)
+    _sync_kb_chunks_metadata(db, doc)
     db.commit()
     return _serialize_kb_doc(_load_kb_doc(db, kb_id))
 
@@ -501,6 +532,7 @@ def update_knowledge_applicability(
         )
     )
     record_security_or_workflow_audit(db, ctx, f'Updated KB Applicability ({doc.rule_reference})', doc.rule_reference, dept_id, doc.approval_status, payload.applicabilityStatus)
+    _sync_kb_chunks_metadata(db, doc)
     db.commit()
     return _serialize_kb_doc(_load_kb_doc(db, kb_id))
 
@@ -658,6 +690,7 @@ def submit_knowledge_for_approval(
         )
     )
     record_security_or_workflow_audit(db, ctx, f'Submitted KB Document ({doc.name})', doc.rule_reference, dept_id, prev, 'Under Review')
+    _sync_kb_chunks_metadata(db, doc)
     db.commit()
     return _serialize_kb_doc(_load_kb_doc(db, kb_id))
 
@@ -710,6 +743,7 @@ def review_knowledge_document(
         )
     )
     record_security_or_workflow_audit(db, ctx, f'{payload.decision} KB Document ({doc.name})', doc.rule_reference, dept_id, prev, payload.decision)
+    _sync_kb_chunks_metadata(db, doc)
     db.commit()
     return _serialize_kb_doc(_load_kb_doc(db, kb_id))
 

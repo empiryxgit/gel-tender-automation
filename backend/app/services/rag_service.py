@@ -6,6 +6,7 @@ import time
 from typing import Any, Protocol
 
 from fastapi import HTTPException, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -167,10 +168,17 @@ def index_document_into_pgvector(
         kdoc = db.query(KnowledgeDocumentModel).filter(KnowledgeDocumentModel.id == owner_doc_id).first()
         if not kdoc:
             raise HTTPException(status_code=404, detail='Knowledge document not found.')
-        dept = db.query(DepartmentModel).filter(DepartmentModel.name == kdoc.department).first()
+        dept_norm = (kdoc.department or '').strip().lower()
+        if dept_norm in ('all departments', 'all', 'organization-wide', 'global', ''):
+            dept_id = 'ALL'
+        else:
+            first_tok = (kdoc.department or '').split(',')[0].strip()
+            dept = db.query(DepartmentModel).filter(
+                (DepartmentModel.name.ilike(first_tok)) | (DepartmentModel.code.ilike(first_tok))
+            ).first()
+            dept_id = dept.id if dept else 'dept-proc'
         doc_name = kdoc.name
         target_ver = version or kdoc.version
-        dept_id = 'ALL' if kdoc.department == 'All Departments' else (dept.id if dept else 'dept-proc')
         dept_name = kdoc.department
         approval_status = kdoc.approval_status
         applicability_status = (kdoc.applicability_json or {}).get('applicabilityStatus', 'Applicable')
@@ -213,14 +221,17 @@ def index_document_into_pgvector(
         raise HTTPException(status_code=400, detail='No indexable text chunks found (e.g., scanned pages without OCR).')
 
     sanitized_contents: list[str] = []
+    embed_inputs: list[str] = []
     sanitized_flags: list[bool] = []
     for ch in prepared:
         clean_text, was_malicious = sanitize_document_chunk(ch.content)
         sanitized_contents.append(clean_text)
+        prefix = f'{doc_name} ({rule_ref}) — {ch.section_heading}\n' if rule_ref else f'{doc_name} — {ch.section_heading}\n'
+        embed_inputs.append(f'{prefix}{clean_text}')
         sanitized_flags.append(was_malicious)
 
     active_embedder = embedder or AzureOpenAIEmbeddingAdapter()
-    vectors = active_embedder.embed_documents(sanitized_contents)
+    vectors = active_embedder.embed_documents(embed_inputs)
 
     # Mark older versions non-current & replace any existing chunks for this exact version
     db.query(DocumentChunkModel).filter(
@@ -373,6 +384,19 @@ def execute_rag_chat(
         base_q = base_q.filter(DocumentChunkModel.version == payload.versionFilter)
     else:
         base_q = base_q.filter(DocumentChunkModel.is_current_version.is_(True))
+        base_q = base_q.filter(
+            or_(
+                DocumentChunkModel.owner_type != 'kb_doc',
+                DocumentChunkModel.approval_status.in_(['Approved', 'Active']),
+            )
+        )
+
+    base_q = base_q.filter(
+        or_(
+            DocumentChunkModel.owner_type != 'kb_doc',
+            DocumentChunkModel.applicability_status != 'Not Applicable',
+        )
+    )
 
     if payload.docTypeFilter:
         base_q = base_q.filter(DocumentChunkModel.doc_type == payload.docTypeFilter)

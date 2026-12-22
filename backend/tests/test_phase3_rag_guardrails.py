@@ -204,3 +204,40 @@ def test_insufficient_evidence_and_version_filtering_and_malicious_doc(db_sessio
     assert res_v2.retrievedSources[0].version == 'v2.0'
     assert '[NEUTRALIZED-UNTRUSTED-DOCUMENT-DIRECTIVE]' in res_v2.retrievedSources[0].excerpt
     assert res_v2.guardrails.maliciousDocInstructionsNeutralized is True
+
+
+def test_kb_approval_active_syncs_chunks_for_rag(db_session):
+    from app.routers.knowledge import _sync_kb_chunks_metadata
+
+    embedder = DeterministicTestEmbedder()
+    kb = db_session.query(KnowledgeDocumentModel).filter(KnowledgeDocumentModel.id == 'kb-7').first()
+    assert kb is not None
+    # Simulate uploading while Draft/Under Review: chunks exist, but excluded before approval
+    index_document_into_pgvector(db_session, owner_type='kb_doc', owner_doc_id='kb-7', embedder=embedder)
+
+    ctx_mech = build_user_context(db_session, 'usr-po-mech')
+    before = execute_rag_chat(
+        db_session,
+        ctx_mech,
+        RagChatRequest(query='What does kb-7 say about 14 weeks twin version spacer?', documentContext=kb.rule_reference),
+        embedder=embedder,
+        chat_backend=DeterministicTestChat(),
+        bypass_credential_gate_for_test=True,
+    )
+    assert before.status == 'insufficient_evidence'
+
+    # Transition KB document to Active (Policy Library lifecycle) and sync chunk metadata
+    kb.approval_status = 'Active'
+    _sync_kb_chunks_metadata(db_session, kb)
+    db_session.commit()
+
+    after = execute_rag_chat(
+        db_session,
+        ctx_mech,
+        RagChatRequest(query='What does kb-7 say about 14 weeks twin version spacer?', documentContext=kb.rule_reference),
+        embedder=embedder,
+        chat_backend=DeterministicTestChat(),
+        bypass_credential_gate_for_test=True,
+    )
+    assert after.status == 'ok'
+    assert any(s.ownerDocId == 'kb-7' and s.approvalStatus == 'Active' for s in after.retrievedSources)

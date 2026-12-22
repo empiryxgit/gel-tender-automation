@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
-from app.models import RoleModel, UserModel
+from app.models import DocumentChunkModel, KnowledgeDocumentModel, RoleModel, UserModel
 
 ALL_MENU_PERMISSIONS = [
     {'menuId': 'management-dashboard', 'actions': ['view', 'create', 'export']},
@@ -61,6 +61,25 @@ def seed_database(db: Session) -> None:
                 changed = True
             if changed:
                 db.commit()
+        # Self-heal any KB chunks whose parent KB doc was already Approved/Active before chunk status sync
+        stale_chunks = (
+            db.query(DocumentChunkModel, KnowledgeDocumentModel)
+            .join(
+                KnowledgeDocumentModel,
+                (DocumentChunkModel.owner_type == 'kb_doc')
+                & (DocumentChunkModel.owner_doc_id == KnowledgeDocumentModel.id)
+                & (DocumentChunkModel.version == KnowledgeDocumentModel.version),
+            )
+            .filter(DocumentChunkModel.approval_status != KnowledgeDocumentModel.approval_status)
+            .all()
+        )
+        if stale_chunks:
+            for ch, kdoc in stale_chunks:
+                ch.approval_status = kdoc.approval_status
+                ch.applicability_status = (kdoc.applicability_json or {}).get('applicabilityStatus', 'Applicable')
+                ch.effective_date = kdoc.effective_date
+                ch.expiry_date = kdoc.expiry_date
+            db.commit()
         return
 
     super_role = RoleModel(
