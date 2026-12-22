@@ -90,7 +90,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Ensure Resource Group & Base Azure Stack (Key Vault + ACR + AI)
+      - name: Ensure Resource Group & Base Azure Stack (Bootstrap ACR if Missing)
         env:
           NEON_DB_URL: ${{ secrets.NEON_DATABASE_URL }}
           ENTRA_APP_CLIENT_ID: ${{ secrets.AZURE_ENTRA_CLIENT_ID }}
@@ -99,6 +99,23 @@ jobs:
             az group create \
               --name "${{ env.AZURE_RESOURCE_GROUP }}" \
               --location "${{ env.AZURE_LOCATION }}"
+
+          # Wait if an existing Cognitive Services / Azure OpenAI resource is still finishing a prior operation
+          AOAI_NAME="aoai-gel-prod-gelrag01"
+          for i in $(seq 1 24); do
+            STATE=$(az cognitiveservices account show --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" --name "$AOAI_NAME" --query "properties.provisioningState" -o tsv 2>/dev/null || echo "Missing")
+            if [ "$STATE" = "Missing" ] || [ "$STATE" = "Succeeded" ] || [ "$STATE" = "Failed" ]; then
+              break
+            fi
+            echo "Waiting for $AOAI_NAME provisioningState=$STATE ($i/24)..."
+            sleep 10
+          done
+
+          # Skip redundant infra-only Bicep pass when ACR already exists (the final Bicep step updates the full stack once)
+          if az acr show --name "${{ env.ACR_NAME }}" --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" >/dev/null 2>&1; then
+            echo "ACR ${{ env.ACR_NAME }} already exists; skipping redundant bootstrap deployment to avoid double-updating Cognitive Services."
+            exit 0
+          fi
 
           jq -n \
             --arg dbUrl "$NEON_DB_URL" \
@@ -182,12 +199,33 @@ jobs:
               }
             }' > /tmp/bicep-deploy.json
 
-          FRONTEND_FQDN=$(az deployment group create \
-            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
-            --name "gel-apps-${{ github.run_number }}" \
-            --template-file "${{ env.BICEP_FILE }}" \
-            --parameters @/tmp/bicep-deploy.json \
-            --query "properties.outputs.frontendFqdn.value" -o tsv)
+          AOAI_NAME="aoai-gel-prod-gelrag01"
+          for i in $(seq 1 24); do
+            STATE=$(az cognitiveservices account show --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" --name "$AOAI_NAME" --query "properties.provisioningState" -o tsv 2>/dev/null || echo "Missing")
+            if [ "$STATE" = "Missing" ] || [ "$STATE" = "Succeeded" ] || [ "$STATE" = "Failed" ]; then
+              break
+            fi
+            echo "Waiting for $AOAI_NAME provisioningState=$STATE ($i/24)..."
+            sleep 10
+          done
+
+          FRONTEND_FQDN=""
+          for attempt in 1 2 3; do
+            if FRONTEND_FQDN=$(az deployment group create \
+              --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+              --name "gel-apps-${{ github.run_number }}-${attempt}" \
+              --template-file "${{ env.BICEP_FILE }}" \
+              --parameters @/tmp/bicep-deploy.json \
+              --query "properties.outputs.frontendFqdn.value" -o tsv); then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              rm -f /tmp/bicep-deploy.json
+              exit 1
+            fi
+            echo "Bicep deployment attempt $attempt hit transient error; waiting 20s before retry..."
+            sleep 20
+          done
 
           rm -f /tmp/bicep-deploy.json
           echo "FRONTEND_FQDN=$FRONTEND_FQDN" >> "$GITHUB_ENV"
