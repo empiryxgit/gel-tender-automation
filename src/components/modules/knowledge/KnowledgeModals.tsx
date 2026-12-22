@@ -162,8 +162,8 @@ export const UploadKnowledgeModal: React.FC<{
   const [name, setName] = useState('');
   const [docType, setDocType] = useState<KnowledgeDocType>('Global Procurement Policies');
   const [policyCategory, setPolicyCategory] = useState<PolicyCategory>('Global Procurement Policies');
-  const [ruleReference, setRuleReference] = useState('GEL-POL-2026-24');
-  const [issuingAuthority, setIssuingAuthority] = useState('Gujarat Energy Limited — Corporate Contracts');
+  const [ruleReference, setRuleReference] = useState('');
+  const [issuingAuthority, setIssuingAuthority] = useState('');
   const [jurisdiction, setJurisdiction] = useState('Gujarat State');
   const [department, setDepartment] = useState(
     effectiveUser.orgWideAccess ? 'All Departments' : accessibleDepartments[0]?.name ?? 'All Departments',
@@ -180,7 +180,7 @@ export const UploadKnowledgeModal: React.FC<{
   const [version, setVersion] = useState('v1.0');
   const [owner, setOwner] = useState(effectiveUser.name);
   const [summary, setSummary] = useState('');
-  const [fileName, setFileName] = useState('GEL_Rule_Document_2026.pdf');
+  const [fileName, setFileName] = useState('');
   const [fileFormat, setFileFormat] = useState<DocumentFormat>('PDF');
   const [fileObj, setFileObj] = useState<File | null>(null);
   const [submitImmediately, setSubmitImmediately] = useState(false);

@@ -44,18 +44,18 @@ export const TenderListPage: React.FC = () => {
   const [confirmDeleteTender, setConfirmDeleteTender] = useState<Tender | null>(null);
 
   // Register existing tender form
-  const [regRef, setRegRef] = useState('GEL/CIV/2026-27/108');
+  const [regRef, setRegRef] = useState('');
   const [regTitle, setRegTitle] = useState('');
-  const [regDeptId, setRegDeptId] = useState(accessibleDepartments[0]?.id ?? 'dept-proc');
+  const [regDeptId, setRegDeptId] = useState(accessibleDepartments[0]?.id ?? '');
   const [regCategory, setRegCategory] = useState('Civil Works');
   const [regProcType, setRegProcType] = useState('Works');
   const [regProcMethod, setRegProcMethod] = useState('Open e-Tender');
-  const [regVal, setRegVal] = useState('14.5');
+  const [regVal, setRegVal] = useState('');
   const [regPubDate, setRegPubDate] = useState('2026-12-10');
-  const [regDeadline, setRegDeadline] = useState('2027-02-18');
+  const [regDeadline, setRegDeadline] = useState('');
   const [regLocation, setRegLocation] = useState('Gujarat State');
   const [regSpecial, setRegSpecial] = useState('');
-  const [regOfficer, setRegOfficer] = useState('Kavita Parmar');
+  const [regOfficer, setRegOfficer] = useState('');
 
   const officerOptions = useMemo(() => {
     const names = new Set(scopedTenders.map((t) => t.assignedOfficer));
@@ -367,7 +367,7 @@ export const TenderListPage: React.FC = () => {
           <div className="grid-2">
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Tender Reference Number</label>
-              <input className="input" value={regRef} onChange={(e) => setRegRef(e.target.value)} required />
+              <input className="input" placeholder="e.g., GEL/TND/2026-27/001" value={regRef} onChange={(e) => setRegRef(e.target.value)} required />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Department</label>

@@ -591,7 +591,16 @@ export const SeniorDashboard: React.FC = () => {
                 <h3 style={{ fontSize: 15 }}>Tender Analysis Completion Trend</h3>
                 <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>6-month simulated throughput (%)</span>
               </div>
-              <ToneBadge tone="green"><CheckCircle2 size={12} /> +18% QoQ</ToneBadge>
+              <ToneBadge tone={filteredTenders.length > 0 ? 'green' : 'neutral'}>
+                <CheckCircle2 size={12} />{' '}
+                {filteredTenders.length === 0
+                  ? '0% (No Data)'
+                  : `${Math.round(
+                      (filteredTenders.filter((t) => t.analysisStatus === 'Completed' || t.analysisStatus === 'Approved').length /
+                        filteredTenders.length) *
+                        100,
+                    )}% Completed`}
+              </ToneBadge>
             </div>
             <div className="card-body">
               <TenderAnalysisTrendChart metrics={visibleMetrics} />

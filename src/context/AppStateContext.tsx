@@ -109,7 +109,7 @@ import {
   User,
 } from '../types';
 
-const STORAGE_KEY = 'gel_tca_policy_engine_v6';
+const STORAGE_KEY = 'gel_tca_clean_v7';
 const SA_MIGRATION_KEY = 'gel_tca_migrated_sa_dept_dash_v1';
 const TM_MIGRATION_KEY = 'gel_tca_migrated_tender_single_nav_v1';
 const KB_MIGRATION_KEY = 'gel_tca_migrated_kb_library_v1';

@@ -305,7 +305,7 @@ export const KnowledgeLibraryPage: React.FC = () => {
           sublabel="Flagged across active tenders"
           icon={<Sparkles size={19} />}
           accentColor="#B95D0C"
-          onClick={() => navigateToRoute('/tenders/view/tnd-scn-c-special/policy-applicability')}
+          onClick={() => navigateToRoute('/tenders/list')}
         />
       </div>
 
