@@ -59,12 +59,14 @@ export function findHighlightSpans(text: string, highlightSnippet?: string, sear
       const start = origIndices[directIdx];
       const endOrigIdx = origIndices[Math.min(origIndices.length - 1, directIdx + sNorm.length - 1)];
       spans.push({ start, end: endOrigIdx + 1, kind: 'citation' });
-    } else if (sNorm.length >= 24 && origIndices.length > 0) {
+    } else if (norm.length >= 10 && sNorm.includes(norm)) {
+      spans.push({ start: 0, end: text.length, kind: 'citation' });
+    } else if (sNorm.length >= 16 && origIndices.length > 0) {
       const head = sNorm.slice(0, Math.min(72, sNorm.length));
       const tail = sNorm.slice(Math.max(0, sNorm.length - 72));
-      const headIdx = head.length >= 16 ? norm.indexOf(head) : -1;
+      const headIdx = head.length >= 14 ? norm.indexOf(head) : -1;
       if (headIdx >= 0) {
-        const tailIdx = tail.length >= 16 ? norm.indexOf(tail, headIdx) : -1;
+        const tailIdx = tail.length >= 14 ? norm.indexOf(tail, headIdx) : -1;
         const endNormIdx =
           tailIdx >= headIdx
             ? tailIdx + tail.length - 1
@@ -78,7 +80,7 @@ export function findHighlightSpans(text: string, highlightSnippet?: string, sear
         const lines = highlightSnippet
           .split(/\r?\n/)
           .map((l) => l.trim().replace(/\s+/g, ' ').toLowerCase())
-          .filter((l) => l.length >= 18);
+          .filter((l) => l.length >= 12);
         for (const line of lines) {
           const lIdx = norm.indexOf(line);
           if (lIdx >= 0) {

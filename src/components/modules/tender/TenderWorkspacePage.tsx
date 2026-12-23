@@ -38,7 +38,7 @@ import {
   TenderDocument,
 } from '../../../types';
 import { Modal, ProgressBar, ToneBadge, getSeverityTone, getStatusTone } from '../../ui/Badges';
-import { HighlightedText } from '../../ui/HighlightedText';
+import { DocumentFormatViewer } from '../../ui/DocumentFormatViewer';
 import { TenderPolicyApplicabilityTab } from './TenderPolicyApplicabilityTab';
 
 type WorkspaceTab = 'overview' | 'documents' | 'policy-applicability' | 'analysis' | 'bidders' | 'reviews' | 'activity';
@@ -129,6 +129,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
   const [previewExtraction, setPreviewExtraction] = useState<DocumentExtractionResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewPageNumber, setPreviewPageNumber] = useState<number>(1);
 
   useEffect(() => {
     if (!previewDoc || !tender || !backendOnline) {
@@ -170,6 +171,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       if (targetDoc && previewDoc?.id !== targetDoc.id) {
         setPreviewDoc(targetDoc);
       }
+      setPreviewPageNumber(Math.max(1, documentPreviewFocus.pageNumber || 1));
     }
   }, [tender, documentPreviewFocus, previewDoc?.id]);
 
@@ -645,7 +647,14 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewDoc(doc)}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setPreviewPageNumber(1);
+                            setPreviewDoc(doc);
+                          }}
+                        >
                           <Eye size={13} /> View Document
                         </button>
                         {canUploadDocs && (
@@ -1390,77 +1399,44 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
             )}
 
             {previewLoading ? (
-              <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Loading extracted pages &amp; BOQ tables from database...</div>
+              <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Loading document pages &amp; schedules...</div>
             ) : previewExtraction ? (
-              <>
-                {previewExtraction.pages.map((p) => {
-                  const isFocused =
+              <DocumentFormatViewer
+                fileName={previewDoc.name}
+                fileFormat={previewDoc.format}
+                referenceLabel={tender.referenceNo}
+                authorityLabel="Gujarat Energy Limited"
+                versionLabel={previewDoc.currentVersion}
+                pages={previewExtraction.pages}
+                tables={previewExtraction.tables}
+                activePageNumber={previewPageNumber}
+                onChangePage={setPreviewPageNumber}
+                focusedPageNumber={
+                  documentPreviewFocus?.targetType === 'tender_doc' &&
+                  documentPreviewFocus.tenderId === tender.id &&
+                  (documentPreviewFocus.docId === previewDoc.id ||
+                    documentPreviewFocus.docName?.toLowerCase() === previewDoc.name.toLowerCase())
+                    ? documentPreviewFocus.pageNumber
+                    : undefined
+                }
+                highlightSnippet={
+                  documentPreviewFocus?.targetType === 'tender_doc' &&
+                  documentPreviewFocus.tenderId === tender.id &&
+                  (documentPreviewFocus.docId === previewDoc.id ||
+                    documentPreviewFocus.docName?.toLowerCase() === previewDoc.name.toLowerCase())
+                    ? documentPreviewFocus.highlightText
+                    : undefined
+                }
+                onClearHighlight={() => setDocumentPreviewFocus(null)}
+                defaultContinuous={
+                  !(
                     documentPreviewFocus?.targetType === 'tender_doc' &&
                     documentPreviewFocus.tenderId === tender.id &&
                     (documentPreviewFocus.docId === previewDoc.id ||
-                      documentPreviewFocus.docName?.toLowerCase() === previewDoc.name.toLowerCase()) &&
-                    documentPreviewFocus.pageNumber === p.pageNumber;
-                  return (
-                    <div
-                      key={p.pageNumber}
-                      style={{
-                        padding: 12,
-                        borderRadius: 8,
-                        border: isFocused ? '2px solid #F28C28' : '1px solid var(--border-color)',
-                        background: isFocused
-                          ? '#FFFBEB'
-                          : p.isScannedFallback
-                            ? 'var(--gel-orange-light)'
-                            : '#FFFFFF',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>
-                          Page {p.pageNumber} · {p.heading}
-                        </span>
-                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                          {isFocused && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => setDocumentPreviewFocus(null)}
-                            >
-                              Clear Highlight
-                            </button>
-                          )}
-                          {p.isScannedFallback && <ToneBadge tone="orange">Scanned Image Page</ToneBadge>}
-                        </div>
-                      </div>
-                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.55 }}>
-                        <HighlightedText
-                          text={p.content}
-                          highlightSnippet={isFocused ? documentPreviewFocus?.highlightText : undefined}
-                          autoScroll={isFocused}
-                        />
-                      </pre>
-                    </div>
-                  );
-                })}
-                {previewExtraction.tables.map((tbl) => (
-                  <div key={tbl.tableIndex} style={{ border: '1px solid var(--border-color)', borderRadius: 8, overflow: 'hidden' }}>
-                    <div style={{ padding: '8px 12px', background: 'var(--bg-subtle)', fontSize: 12.5, fontWeight: 700 }}>
-                      {tbl.title} {tbl.pageNumber ? `(Page ${tbl.pageNumber})` : ''}
-                    </div>
-                    <div className="table-wrap">
-                      <table className="data-table table-compact">
-                        <thead>
-                          <tr>{tbl.headers.map((h, i) => <th key={i}>{h || `Col ${i + 1}`}</th>)}</tr>
-                        </thead>
-                        <tbody>
-                          {tbl.rows.map((row, rIdx) => (
-                            <tr key={rIdx}>{row.map((cell, cIdx) => <td key={cIdx}>{cell}</td>)}</tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ))}
-              </>
+                      documentPreviewFocus.docName?.toLowerCase() === previewDoc.name.toLowerCase())
+                  )
+                }
+              />
             ) : (
               <div style={{ padding: 14, borderRadius: 8, border: '1px solid var(--border-color)', fontSize: 13, lineHeight: 1.6 }}>
                 <strong>Preview Unavailable Offline:</strong> Reconnect to the compliance portal service to view extracted document pages and BOQ tables.

@@ -3,13 +3,10 @@ import {
   Archive,
   ArrowLeft,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Download,
   Edit3,
   Eye,
-  FileSearch,
   FileText,
   GitBranch,
   GitCompare,
@@ -29,7 +26,7 @@ import { downloadBackendDocument, fetchKnowledgeExtractionApi } from '../../../s
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
 import { ApplicabilityState, DocumentExtractionResult, KnowledgeDocument, KnowledgeVersionEntry, PolicyApplicabilityRule } from '../../../types';
 import { Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
-import { HighlightedText } from '../../ui/HighlightedText';
+import { DocumentFormatViewer } from '../../ui/DocumentFormatViewer';
 import {
   EditKnowledgeMetadataModal,
   RetireConfirmModal,
@@ -125,7 +122,6 @@ export const KnowledgeDocumentWorkspace: React.FC<{
   // Preview state + real backend extraction payload
   const [previewPageIdx, setPreviewPageIdx] = useState(0);
   const [docSearch, setDocSearch] = useState('');
-  const [showExtractedOnly, setShowExtractedOnly] = useState(false);
   const [kbExtraction, setKbExtraction] = useState<DocumentExtractionResult | null>(null);
   const [kbExtractionErr, setKbExtractionErr] = useState<string | null>(null);
 
@@ -201,7 +197,6 @@ export const KnowledgeDocumentWorkspace: React.FC<{
       const exactIdx = activePages.findIndex((p) => p.pageNumber === targetPage);
       const fallbackIdx = Math.min(Math.max(0, targetPage - 1), activePages.length - 1);
       setPreviewPageIdx(exactIdx >= 0 ? exactIdx : fallbackIdx);
-      setShowExtractedOnly(false);
     }
   }, [docId, activePages, documentPreviewFocus]);
 
@@ -659,20 +654,6 @@ export const KnowledgeDocumentWorkspace: React.FC<{
               Document Preview ({doc.fileFormat}: {doc.fileName})
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${!showExtractedOnly ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setShowExtractedOnly(false)}
-              >
-                <Eye size={13} /> Page Preview
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${showExtractedOnly ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setShowExtractedOnly(true)}
-              >
-                <FileSearch size={13} /> Extracted Text ({activePages.length} pages)
-              </button>
               {canExport && (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownload}>
                   <Download size={13} /> Download File
@@ -719,9 +700,9 @@ export const KnowledgeDocumentWorkspace: React.FC<{
             </div>
           )}
 
-          {/* Search within document + Page Controls */}
+          {/* Search within document */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-            <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: 420 }}>
+            <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: 460 }}>
               <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
               <input
                 className="input"
@@ -731,33 +712,15 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                 onChange={(e) => setDocSearch(e.target.value)}
               />
             </div>
-            {!showExtractedOnly && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={safePageIdx <= 0}
-                  onClick={() => setPreviewPageIdx((i) => Math.max(0, i - 1))}
-                >
-                  <ChevronLeft size={14} /> Previous Page
-                </button>
-                <span style={{ fontSize: 12.5, fontWeight: 600, padding: '0 8px' }}>
-                  Page {safePageIdx + 1} of {activePages.length}
-                </span>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={safePageIdx >= activePages.length - 1}
-                  onClick={() => setPreviewPageIdx((i) => Math.min(activePages.length - 1, i + 1))}
-                >
-                  Next Page <ChevronRight size={14} />
-                </button>
-              </div>
-            )}
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              Viewing in Word / PDF / Excel document workspace ({activePages.length} pages)
+            </span>
           </div>
 
           {docSearch.trim() && (
             <div style={{ marginBottom: 12, fontSize: 12.5, color: 'var(--text-secondary)' }}>
               Matched <strong>{matchingPreviewPages.length}</strong> of {activePages.length} pages for &ldquo;{docSearch.trim()}&rdquo;
-              {matchingPreviewPages.length > 0 && !showExtractedOnly && (
+              {matchingPreviewPages.length > 0 && (
                 <span>
                   {' '}
                   — jump to:{' '}
@@ -777,125 +740,39 @@ export const KnowledgeDocumentWorkspace: React.FC<{
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-            {/* Main Viewer / Extracted Text */}
-            {showExtractedOnly ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {matchingPreviewPages.length === 0 ? (
-                  <div style={{ padding: 28, textAlign: 'center', border: '1px solid var(--border-color)', borderRadius: 8 }}>
-                    No extracted text matched &ldquo;{docSearch}&rdquo;.
-                  </div>
-                ) : (
-                  matchingPreviewPages.map((p) => {
-                    const isFocused =
-                      documentPreviewFocus?.targetType === 'kb_doc' &&
-                      documentPreviewFocus.docId === doc.id &&
-                      documentPreviewFocus.pageNumber === p.pageNumber;
-                    return (
-                      <div
-                        key={p.pageNumber}
-                        style={{
-                          padding: 14,
-                          borderRadius: 8,
-                          border: isFocused ? '2px solid #F28C28' : '1px solid var(--border-color)',
-                          background: isFocused ? '#FFFBEB' : '#FFFFFF',
-                        }}
-                      >
-                        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)', marginBottom: 6 }}>
-                          Page {p.pageNumber} · {p.heading}
-                        </div>
-                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, lineHeight: 1.55, color: 'var(--text-primary)' }}>
-                          <HighlightedText
-                            text={p.content}
-                            highlightSnippet={isFocused ? documentPreviewFocus?.highlightText : undefined}
-                            searchQuery={docSearch}
-                            autoScroll={isFocused}
-                          />
-                        </pre>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            ) : (
-              <div
-                style={{
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: 10,
-                  background: '#FFFFFF',
-                  padding: 24,
-                  boxShadow: 'inset 0 0 0 1px #F1F5F9',
-                  minHeight: 320,
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
+            {/* Main Word / PDF / Excel Format Viewer */}
+            <div style={{ flex: '1 1 560px', minWidth: 0 }}>
+              <DocumentFormatViewer
+                fileName={doc.fileName}
+                fileFormat={doc.fileFormat}
+                referenceLabel={doc.ruleReference}
+                authorityLabel={doc.issuingAuthority}
+                versionLabel={doc.version}
+                pages={activePages}
+                tables={kbExtraction?.tables ?? []}
+                activePageNumber={currentPage?.pageNumber}
+                onChangePage={(pageNum) => {
+                  const idx = activePages.findIndex((p) => p.pageNumber === pageNum);
+                  if (idx >= 0) setPreviewPageIdx(idx);
                 }}
-              >
-                {currentPage ? (
-                  <>
-                    <div style={{ borderBottom: '2px solid var(--gel-blue)', paddingBottom: 10, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                      <div>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gel-blue-dark)', textTransform: 'uppercase' }}>
-                          {doc.issuingAuthority} · {doc.ruleReference}
-                        </div>
-                        <h3 style={{ fontSize: 16, marginTop: 2 }}>{currentPage.heading}</h3>
-                      </div>
-                      <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
-                        {doc.version} · Page {currentPage.pageNumber}
-                      </span>
-                    </div>
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13.5, lineHeight: 1.65, color: 'var(--text-primary)' }}>
-                      <HighlightedText
-                        text={currentPage.content}
-                        highlightSnippet={
-                          documentPreviewFocus?.targetType === 'kb_doc' &&
-                          documentPreviewFocus.docId === doc.id &&
-                          documentPreviewFocus.pageNumber === currentPage.pageNumber
-                            ? documentPreviewFocus.highlightText
-                            : undefined
-                        }
-                        searchQuery={docSearch}
-                        autoScroll={
-                          Boolean(
-                            documentPreviewFocus?.targetType === 'kb_doc' &&
-                              documentPreviewFocus.docId === doc.id &&
-                              documentPreviewFocus.pageNumber === currentPage.pageNumber,
-                          )
-                        }
-                      />
-                    </pre>
-                    {kbExtraction && kbExtraction.tables.length > 0 && (
-                      <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>
-                          Extracted Tables &amp; Schedules ({kbExtraction.tables.length})
-                        </div>
-                        {kbExtraction.tables.map((tbl) => (
-                          <div key={tbl.tableIndex} style={{ border: '1px solid var(--border-color)', borderRadius: 8, overflow: 'hidden' }}>
-                            <div style={{ padding: '6px 10px', background: 'var(--bg-subtle)', fontSize: 12, fontWeight: 600 }}>
-                              {tbl.title} {tbl.pageNumber ? `(Page ${tbl.pageNumber})` : ''}
-                            </div>
-                            <div className="table-wrap">
-                              <table className="data-table table-compact">
-                                <thead>
-                                  <tr>{tbl.headers.map((h, i) => <th key={i}>{h || `Col ${i + 1}`}</th>)}</tr>
-                                </thead>
-                                <tbody>
-                                  {tbl.rows.map((row, rIdx) => (
-                                    <tr key={rIdx}>{row.map((cell, cIdx) => <td key={cIdx}>{cell}</td>)}</tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div style={{ color: 'var(--text-secondary)' }}>No sample pages available.</div>
-                )}
-              </div>
-            )}
+                focusedPageNumber={
+                  documentPreviewFocus?.targetType === 'kb_doc' && documentPreviewFocus.docId === doc.id
+                    ? documentPreviewFocus.pageNumber
+                    : undefined
+                }
+                highlightSnippet={
+                  documentPreviewFocus?.targetType === 'kb_doc' && documentPreviewFocus.docId === doc.id
+                    ? documentPreviewFocus.highlightText
+                    : undefined
+                }
+                searchQuery={docSearch}
+                onClearHighlight={() => setDocumentPreviewFocus(null)}
+              />
+            </div>
 
             {/* Right Metadata Panel */}
-            <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border-color)', background: 'var(--bg-subtle)', alignSelf: 'start' }}>
+            <div style={{ flex: '0 1 250px', minWidth: 230, padding: 14, borderRadius: 10, border: '1px solid var(--border-color)', background: 'var(--bg-subtle)' }}>
               <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>Document File Metadata</div>
               <div style={{ display: 'grid', gap: 8, fontSize: 12.5 }}>
                 <div>
