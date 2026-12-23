@@ -38,6 +38,7 @@ import {
   TenderDocument,
 } from '../../../types';
 import { Modal, ProgressBar, ToneBadge, getSeverityTone, getStatusTone } from '../../ui/Badges';
+import { HighlightedText } from '../../ui/HighlightedText';
 import { TenderPolicyApplicabilityTab } from './TenderPolicyApplicabilityTab';
 
 type WorkspaceTab = 'overview' | 'documents' | 'policy-applicability' | 'analysis' | 'bidders' | 'reviews' | 'activity';
@@ -64,6 +65,8 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
     effectiveUser,
     backendOnline,
     analyzingTenderId,
+    documentPreviewFocus,
+    setDocumentPreviewFocus,
     canViewMenu,
     canDo,
     navigateToRoute,
@@ -150,6 +153,25 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       cancelled = true;
     };
   }, [previewDoc, tender?.id, effectiveUser.id, backendOnline, previewDoc?.processingStatus, previewDoc?.currentVersion]);
+
+  useEffect(() => {
+    if (
+      tender &&
+      documentPreviewFocus?.targetType === 'tender_doc' &&
+      documentPreviewFocus.tenderId === tender.id
+    ) {
+      const targetDoc =
+        tender.documents.find((d) => d.id === documentPreviewFocus.docId) ??
+        tender.documents.find(
+          (d) =>
+            documentPreviewFocus.docName &&
+            d.name.toLowerCase() === documentPreviewFocus.docName.toLowerCase(),
+        );
+      if (targetDoc && previewDoc?.id !== targetDoc.id) {
+        setPreviewDoc(targetDoc);
+      }
+    }
+  }, [tender, documentPreviewFocus, previewDoc?.id]);
 
   // Upload bidder form
   const [newBidderName, setNewBidderName] = useState('Apex Energy Infrastructure Ltd.');
@@ -1339,7 +1361,12 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       {/* View Document Extracted Contents Modal */}
       <Modal
         open={Boolean(previewDoc)}
-        onClose={() => setPreviewDoc(null)}
+        onClose={() => {
+          setPreviewDoc(null);
+          if (documentPreviewFocus?.targetType === 'tender_doc') {
+            setDocumentPreviewFocus(null);
+          }
+        }}
         title={`Document Viewer & Extraction — ${previewDoc?.name ?? ''}`}
         subtitle={`${previewDoc?.format ?? ''} · ${previewDoc?.currentVersion ?? ''} · ${previewDoc?.pages ?? 0} pages`}
         size="lg"
@@ -1375,15 +1402,54 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
               <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Loading extracted pages &amp; BOQ tables from database...</div>
             ) : previewExtraction ? (
               <>
-                {previewExtraction.pages.map((p) => (
-                  <div key={p.pageNumber} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border-color)', background: p.isScannedFallback ? 'var(--gel-orange-light)' : '#FFFFFF' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>Page {p.pageNumber} · {p.heading}</span>
-                      {p.isScannedFallback && <ToneBadge tone="orange">Scanned Page (Azure OCR Required)</ToneBadge>}
+                {previewExtraction.pages.map((p) => {
+                  const isFocused =
+                    documentPreviewFocus?.targetType === 'tender_doc' &&
+                    documentPreviewFocus.tenderId === tender.id &&
+                    (documentPreviewFocus.docId === previewDoc.id ||
+                      documentPreviewFocus.docName?.toLowerCase() === previewDoc.name.toLowerCase()) &&
+                    documentPreviewFocus.pageNumber === p.pageNumber;
+                  return (
+                    <div
+                      key={p.pageNumber}
+                      style={{
+                        padding: 12,
+                        borderRadius: 8,
+                        border: isFocused ? '2px solid #F28C28' : '1px solid var(--border-color)',
+                        background: isFocused
+                          ? '#FFFBEB'
+                          : p.isScannedFallback
+                            ? 'var(--gel-orange-light)'
+                            : '#FFFFFF',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>
+                          Page {p.pageNumber} · {p.heading}
+                        </span>
+                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          {isFocused && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setDocumentPreviewFocus(null)}
+                            >
+                              Clear Highlight
+                            </button>
+                          )}
+                          {p.isScannedFallback && <ToneBadge tone="orange">Scanned Page (Azure OCR Required)</ToneBadge>}
+                        </div>
+                      </div>
+                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.55 }}>
+                        <HighlightedText
+                          text={p.content}
+                          highlightSnippet={isFocused ? documentPreviewFocus?.highlightText : undefined}
+                          autoScroll={isFocused}
+                        />
+                      </pre>
                     </div>
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.55 }}>{p.content}</pre>
-                  </div>
-                ))}
+                  );
+                })}
                 {previewExtraction.tables.map((tbl) => (
                   <div key={tbl.tableIndex} style={{ border: '1px solid var(--border-color)', borderRadius: 8, overflow: 'hidden' }}>
                     <div style={{ padding: '8px 12px', background: 'var(--bg-subtle)', fontSize: 12.5, fontWeight: 700 }}>

@@ -624,6 +624,16 @@ export interface ChatCitation {
   page?: number;
 }
 
+export interface DocumentPreviewFocus {
+  targetType: 'kb_doc' | 'tender_doc';
+  docId: string;
+  tenderId?: string | null;
+  docName?: string;
+  pageNumber: number;
+  highlightText?: string;
+  sectionHeading?: string;
+}
+
 export interface RetrievedSourceItem {
   chunkId: string;
   ownerType: string;

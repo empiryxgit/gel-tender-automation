@@ -20,27 +20,106 @@ import {
   fetchRagSessionsApi,
   ragChatApi,
 } from '../../services/apiClient';
-import { ChatMessage, ReferencedTenderItem } from '../../types';
+import { ChatMessage, ReferencedTenderItem, RetrievedSourceItem } from '../../types';
 import { ToneBadge } from '../ui/Badges';
 
-function renderFormattedLine(line: string, keyPrefix: string) {
+function renderInlinePageTokens(
+  text: string,
+  keyPrefix: string,
+  canOpenPage?: (pageNum: number) => boolean,
+  onOpenPage?: (pageNum: number) => void,
+): React.ReactNode {
+  if (!canOpenPage || !onOpenPage) return text;
+  const pageRegex = /\b((?:Pages?|pp?\.)\s*(\d+))\b/gi;
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pageRegex.exec(text)) !== null) {
+    const fullMatch = match[1];
+    const pageNum = Number(match[2]);
+    if (match.index > lastIndex) {
+      nodes.push(<React.Fragment key={`${keyPrefix}-t-${lastIndex}`}>{text.slice(lastIndex, match.index)}</React.Fragment>);
+    }
+    if (Number.isFinite(pageNum) && pageNum > 0 && canOpenPage(pageNum)) {
+      nodes.push(
+        <button
+          key={`${keyPrefix}-p-${match.index}`}
+          type="button"
+          onClick={() => onOpenPage(pageNum)}
+          title={`Open Page ${pageNum} in document preview and highlight referenced text`}
+          style={{
+            background: 'var(--gel-blue-light)',
+            color: 'var(--gel-blue-dark)',
+            border: '1px solid #9ED2F2',
+            borderRadius: 4,
+            padding: '0px 5px',
+            margin: '0 2px',
+            fontSize: '0.92em',
+            fontWeight: 700,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 3,
+            verticalAlign: 'baseline',
+          }}
+        >
+          <span>{fullMatch}</span>
+          <ExternalLink size={10} />
+        </button>,
+      );
+    } else {
+      nodes.push(<React.Fragment key={`${keyPrefix}-raw-${match.index}`}>{fullMatch}</React.Fragment>);
+    }
+    lastIndex = match.index + fullMatch.length;
+  }
+
+  if (lastIndex === 0) return text;
+  if (lastIndex < text.length) {
+    nodes.push(<React.Fragment key={`${keyPrefix}-tail`}>{text.slice(lastIndex)}</React.Fragment>);
+  }
+  return nodes;
+}
+
+function renderFormattedLine(
+  line: string,
+  keyPrefix: string,
+  canOpenPage?: (pageNum: number) => boolean,
+  onOpenPage?: (pageNum: number) => void,
+) {
   const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
   return (
     <React.Fragment key={keyPrefix}>
       {parts.map((part, i) => {
         if (part.startsWith('**') && part.endsWith('**')) {
-          return <strong key={i}>{part.slice(2, -2)}</strong>;
+          return (
+            <strong key={i}>
+              {renderInlinePageTokens(part.slice(2, -2), `${keyPrefix}-b-${i}`, canOpenPage, onOpenPage)}
+            </strong>
+          );
         }
         if (part.startsWith('*') && part.endsWith('*')) {
-          return <em key={i}>{part.slice(1, -1)}</em>;
+          return (
+            <em key={i}>
+              {renderInlinePageTokens(part.slice(1, -1), `${keyPrefix}-i-${i}`, canOpenPage, onOpenPage)}
+            </em>
+          );
         }
-        return <React.Fragment key={i}>{part}</React.Fragment>;
+        return (
+          <React.Fragment key={i}>
+            {renderInlinePageTokens(part, `${keyPrefix}-n-${i}`, canOpenPage, onOpenPage)}
+          </React.Fragment>
+        );
       })}
     </React.Fragment>
   );
 }
 
-function renderFormattedMessage(text: string) {
+function renderFormattedMessage(
+  text: string,
+  canOpenPage?: (pageNum: number) => boolean,
+  onOpenPage?: (pageNum: number) => void,
+) {
   const lines = text.split('\n');
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13.5, lineHeight: 1.55 }}>
@@ -48,7 +127,7 @@ function renderFormattedMessage(text: string) {
         line.trim() === '' ? (
           <div key={idx} style={{ height: 4 }} />
         ) : (
-          <div key={idx}>{renderFormattedLine(line, `l-${idx}`)}</div>
+          <div key={idx}>{renderFormattedLine(line, `l-${idx}`, canOpenPage, onOpenPage)}</div>
         ),
       )}
     </div>
@@ -83,6 +162,7 @@ export const AiAssistant: React.FC = () => {
     backendOnline,
     integrationStatus,
     scopedTenders,
+    scopedKnowledgeBase,
     activeAuthoritativeKnowledgeDocs,
     chatSessions,
     canViewMenu,
@@ -229,27 +309,123 @@ export const AiAssistant: React.FC = () => {
     }
   };
 
-  const openCitationTarget = (docName: string, section: string, tenderId?: string | null) => {
-    const kbMatch = activeAuthoritativeKnowledgeDocs.find(
+  const findKbMatch = (docName: string, section: string, ownerDocId?: string) => {
+    const cleanName = docName.trim().toLowerCase();
+    const cleanSection = section.trim().toLowerCase();
+    return scopedKnowledgeBase.find(
       (kb) =>
-        kb.name.toLowerCase() === docName.toLowerCase() ||
-        kb.ruleReference.toLowerCase() === section.toLowerCase() ||
-        docName.toLowerCase().includes(kb.ruleReference.toLowerCase()),
+        (ownerDocId && kb.id === ownerDocId) ||
+        kb.name.toLowerCase() === cleanName ||
+        kb.fileName.toLowerCase() === cleanName ||
+        (cleanSection && kb.ruleReference.toLowerCase() === cleanSection) ||
+        (kb.ruleReference && cleanName.includes(kb.ruleReference.toLowerCase())) ||
+        (cleanName && kb.name.toLowerCase().includes(cleanName)),
     );
-    if (kbMatch && canViewMenu('kb-library')) {
-      navigateToRoute(`/knowledge-base/view/${kbMatch.id}/overview`);
+  };
+
+  const openCitationTarget = (opts: {
+    docName: string;
+    section: string;
+    page?: number;
+    matchedSource?: RetrievedSourceItem;
+  }) => {
+    const { docName, section, page, matchedSource } = opts;
+    const targetPage = Math.max(1, page || matchedSource?.pageNumber || 1);
+    const highlightText = matchedSource?.excerpt ?? '';
+    const sectionHeading = matchedSource?.sectionHeading || section;
+
+    const kbMatch =
+      matchedSource?.ownerType === 'tender_doc' || matchedSource?.ownerType === 'bidder_doc'
+        ? undefined
+        : findKbMatch(docName, section, matchedSource?.ownerDocId);
+
+    if (kbMatch) {
+      if (!canViewMenu('kb-library')) {
+        notify('Access Denied: Knowledge Library permission required to open this document.', 'warning');
+        return;
+      }
+      navigateToRoute(`/knowledge-base/view/${kbMatch.id}/preview`, {
+        docFocus: {
+          targetType: 'kb_doc',
+          docId: kbMatch.id,
+          docName: kbMatch.name,
+          pageNumber: targetPage,
+          highlightText,
+          sectionHeading,
+        },
+      });
       return;
     }
-    if (tenderId && canViewMenu('tender-list')) {
-      navigateToRoute(`/tenders/view/${tenderId}/documents`);
-      return;
-    }
-    const docTender = scopedTenders.find((t) =>
-      t.documents.some((d) => d.name.toLowerCase() === docName.toLowerCase()),
-    );
+
+    const docTender =
+      (matchedSource?.tenderId ? scopedTenders.find((t) => t.id === matchedSource.tenderId) : undefined) ??
+      scopedTenders.find((t) =>
+        t.documents.some(
+          (d) =>
+            (matchedSource?.ownerDocId && d.id === matchedSource.ownerDocId) ||
+            d.name.toLowerCase() === docName.toLowerCase(),
+        ),
+      );
+
     if (docTender && canViewMenu('tender-list')) {
-      navigateToRoute(`/tenders/view/${docTender.id}/documents`);
+      navigateToRoute(`/tenders/view/${docTender.id}/documents`, {
+        tenderId: docTender.id,
+        docFocus: {
+          targetType: 'tender_doc',
+          docId: matchedSource?.ownerDocId ?? '',
+          tenderId: docTender.id,
+          docName,
+          pageNumber: targetPage,
+          highlightText,
+          sectionHeading,
+        },
+      });
+      return;
     }
+
+    notify(`Referenced document "${docName}" (Page ${targetPage}) is outside your accessible workspace scope.`, 'info');
+  };
+
+  const resolvePageFromMessage = (msg: ChatMessage, pageNum: number) => {
+    const exactSource = (msg.retrievedSources ?? []).find((s) => s.pageNumber === pageNum);
+    if (exactSource) {
+      return {
+        docName: exactSource.documentName,
+        section: exactSource.sectionHeading || exactSource.ruleReference || '',
+        page: pageNum,
+        matchedSource: exactSource,
+      };
+    }
+    const exactCit = (msg.citations ?? []).find((c) => c.page === pageNum);
+    if (exactCit) {
+      const citSrc = (msg.retrievedSources ?? []).find(
+        (s) => s.documentName.toLowerCase() === exactCit.docName.toLowerCase(),
+      );
+      return {
+        docName: exactCit.docName,
+        section: exactCit.section,
+        page: pageNum,
+        matchedSource: citSrc,
+      };
+    }
+    const fallbackSrc = msg.retrievedSources?.[0];
+    if (fallbackSrc) {
+      return {
+        docName: fallbackSrc.documentName,
+        section: fallbackSrc.sectionHeading || fallbackSrc.ruleReference || '',
+        page: pageNum,
+        matchedSource: fallbackSrc,
+      };
+    }
+    const fallbackCit = msg.citations?.[0];
+    if (fallbackCit) {
+      return {
+        docName: fallbackCit.docName,
+        section: fallbackCit.section,
+        page: pageNum,
+      };
+    }
+    return null;
   };
 
   return (
@@ -436,7 +612,18 @@ export const AiAssistant: React.FC = () => {
                     <span>{m.timestamp}</span>
                   </div>
 
-                  {renderFormattedMessage(m.text)}
+                  {renderFormattedMessage(
+                    m.text,
+                    m.sender === 'assistant'
+                      ? (pageNum) => Boolean(resolvePageFromMessage(m, pageNum))
+                      : undefined,
+                    m.sender === 'assistant'
+                      ? (pageNum) => {
+                          const target = resolvePageFromMessage(m, pageNum);
+                          if (target) openCitationTarget(target);
+                        }
+                      : undefined,
+                  )}
 
                   {referencedTenders.length > 0 && (
                     <div
@@ -485,14 +672,28 @@ export const AiAssistant: React.FC = () => {
                   {m.citations && m.citations.length > 0 && (
                     <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border-color)', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {m.citations.map((cit, idx) => {
-                        const matchedSrc = m.retrievedSources?.find(
-                          (s) => s.documentName.toLowerCase() === cit.docName.toLowerCase(),
-                        );
+                        const matchedSrc =
+                          m.retrievedSources?.find(
+                            (s) =>
+                              s.documentName.toLowerCase() === cit.docName.toLowerCase() &&
+                              (!cit.page || s.pageNumber === cit.page),
+                          ) ??
+                          m.retrievedSources?.find(
+                            (s) => s.documentName.toLowerCase() === cit.docName.toLowerCase(),
+                          );
                         return (
                           <button
-                            key={`${cit.docName}-${idx}`}
+                            key={`${cit.docName}-${cit.page ?? idx}-${idx}`}
                             type="button"
-                            onClick={() => openCitationTarget(cit.docName, cit.section, matchedSrc?.tenderId)}
+                            onClick={() =>
+                              openCitationTarget({
+                                docName: cit.docName,
+                                section: cit.section,
+                                page: cit.page,
+                                matchedSource: matchedSrc,
+                              })
+                            }
+                            title={`Open ${cit.docName}${cit.page ? ` at Page ${cit.page}` : ''} and highlight referenced area`}
                             style={{
                               fontSize: 11.5,
                               padding: '3px 8px',
@@ -504,10 +705,24 @@ export const AiAssistant: React.FC = () => {
                               cursor: 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: 4,
+                              gap: 5,
                             }}
                           >
-                            <span>{cit.docName} · {cit.section} {cit.page ? `(p.${cit.page})` : ''}</span>
+                            <span>{cit.docName} · {cit.section}</span>
+                            {cit.page ? (
+                              <span
+                                style={{
+                                  padding: '1px 6px',
+                                  borderRadius: 4,
+                                  background: '#FFFFFF',
+                                  border: '1px solid #9ED2F2',
+                                  fontWeight: 700,
+                                  color: 'var(--gel-blue-dark)',
+                                }}
+                              >
+                                Page {cit.page}
+                              </span>
+                            ) : null}
                             <ExternalLink size={11} />
                           </button>
                         );
@@ -524,8 +739,35 @@ export const AiAssistant: React.FC = () => {
                         {m.retrievedSources.map((src) => (
                           <div key={src.chunkId} style={{ padding: 8, borderRadius: 6, background: '#FFFFFF', border: '1px solid var(--border-color)' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontWeight: 600, fontSize: 11.5 }}>
-                              <span>{src.documentName} (Page {src.pageNumber})</span>
-                              <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
+                              <span>{src.documentName}</span>
+                              <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openCitationTarget({
+                                      docName: src.documentName,
+                                      section: src.sectionHeading || src.ruleReference || '',
+                                      page: src.pageNumber,
+                                      matchedSource: src,
+                                    })
+                                  }
+                                  style={{
+                                    fontSize: 11,
+                                    padding: '2px 8px',
+                                    borderRadius: 5,
+                                    background: 'var(--gel-blue-light)',
+                                    color: 'var(--gel-blue-dark)',
+                                    border: '1px solid #9ED2F2',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                  }}
+                                >
+                                  <span>Page {src.pageNumber}</span>
+                                  <ExternalLink size={10} />
+                                </button>
                                 <ToneBadge tone={src.sourceCategory === 'Bidder Submission' ? 'orange' : src.sourceCategory === 'Tender Document' ? 'blue' : 'green'}>
                                   {src.sourceCategory ?? 'Knowledge Library'}
                                 </ToneBadge>

@@ -29,6 +29,7 @@ import { downloadBackendDocument, fetchKnowledgeExtractionApi } from '../../../s
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
 import { ApplicabilityState, DocumentExtractionResult, KnowledgeDocument, KnowledgeVersionEntry, PolicyApplicabilityRule } from '../../../types';
 import { Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
+import { HighlightedText } from '../../ui/HighlightedText';
 import {
   EditKnowledgeMetadataModal,
   RetireConfirmModal,
@@ -88,6 +89,8 @@ export const KnowledgeDocumentWorkspace: React.FC<{
     accessibleDepartments,
     effectiveUser,
     backendOnline,
+    documentPreviewFocus,
+    setDocumentPreviewFocus,
     navigateToRoute,
     canDo,
     submitKnowledgeForApproval,
@@ -174,10 +177,33 @@ export const KnowledgeDocumentWorkspace: React.FC<{
   const [inlineComment, setInlineComment] = useState('');
 
   useEffect(() => {
-    setPreviewPageIdx(0);
     setDocSearch('');
     setEditingApplicability(false);
+    const hasFocusForDoc =
+      documentPreviewFocus?.targetType === 'kb_doc' && documentPreviewFocus.docId === docId;
+    if (!hasFocusForDoc) {
+      setPreviewPageIdx(0);
+    }
   }, [docId]);
+
+  const activePages = useMemo(() => {
+    if (kbExtraction?.pages && kbExtraction.pages.length > 0) return kbExtraction.pages;
+    return doc?.samplePages ?? [];
+  }, [kbExtraction, doc]);
+
+  useEffect(() => {
+    if (
+      documentPreviewFocus?.targetType === 'kb_doc' &&
+      documentPreviewFocus.docId === docId &&
+      activePages.length > 0
+    ) {
+      const targetPage = Math.max(1, documentPreviewFocus.pageNumber || 1);
+      const exactIdx = activePages.findIndex((p) => p.pageNumber === targetPage);
+      const fallbackIdx = Math.min(Math.max(0, targetPage - 1), activePages.length - 1);
+      setPreviewPageIdx(exactIdx >= 0 ? exactIdx : fallbackIdx);
+      setShowExtractedOnly(false);
+    }
+  }, [docId, activePages, documentPreviewFocus]);
 
   useEffect(() => {
     if (doc) {
@@ -206,11 +232,6 @@ export const KnowledgeDocumentWorkspace: React.FC<{
       }
     }
   }, [doc]);
-
-  const activePages = useMemo(() => {
-    if (kbExtraction?.pages && kbExtraction.pages.length > 0) return kbExtraction.pages;
-    return doc?.samplePages ?? [];
-  }, [kbExtraction, doc]);
 
   const matchingPreviewPages = useMemo(() => {
     const q = docSearch.trim().toLowerCase();
@@ -666,6 +687,38 @@ export const KnowledgeDocumentWorkspace: React.FC<{
             </div>
           )}
 
+          {documentPreviewFocus?.targetType === 'kb_doc' && documentPreviewFocus.docId === doc.id && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: '#FEF9C3',
+                border: '1px solid #FDE047',
+                borderLeft: '4px solid #F28C28',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 8,
+                marginBottom: 14,
+                fontSize: 12.5,
+                color: '#713F12',
+              }}
+            >
+              <div>
+                <strong>Highlighted Reference from Urja Samvaad:</strong> Page {documentPreviewFocus.pageNumber}
+                {documentPreviewFocus.sectionHeading ? ` · ${documentPreviewFocus.sectionHeading}` : ''}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDocumentPreviewFocus(null)}
+              >
+                Clear Highlight
+              </button>
+            </div>
+          )}
+
           {/* Search within document + Page Controls */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
             <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: 420 }}>
@@ -733,19 +786,35 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                     No extracted text matched &ldquo;{docSearch}&rdquo;.
                   </div>
                 ) : (
-                  matchingPreviewPages.map((p) => (
-                    <div
-                      key={p.pageNumber}
-                      style={{ padding: 14, borderRadius: 8, border: '1px solid var(--border-color)', background: '#FFFFFF' }}
-                    >
-                      <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)', marginBottom: 6 }}>
-                        Page {p.pageNumber} · {p.heading}
+                  matchingPreviewPages.map((p) => {
+                    const isFocused =
+                      documentPreviewFocus?.targetType === 'kb_doc' &&
+                      documentPreviewFocus.docId === doc.id &&
+                      documentPreviewFocus.pageNumber === p.pageNumber;
+                    return (
+                      <div
+                        key={p.pageNumber}
+                        style={{
+                          padding: 14,
+                          borderRadius: 8,
+                          border: isFocused ? '2px solid #F28C28' : '1px solid var(--border-color)',
+                          background: isFocused ? '#FFFBEB' : '#FFFFFF',
+                        }}
+                      >
+                        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gel-blue-dark)', marginBottom: 6 }}>
+                          Page {p.pageNumber} · {p.heading}
+                        </div>
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, lineHeight: 1.55, color: 'var(--text-primary)' }}>
+                          <HighlightedText
+                            text={p.content}
+                            highlightSnippet={isFocused ? documentPreviewFocus?.highlightText : undefined}
+                            searchQuery={docSearch}
+                            autoScroll={isFocused}
+                          />
+                        </pre>
                       </div>
-                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, lineHeight: 1.55, color: 'var(--text-primary)' }}>
-                        {p.content}
-                      </pre>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             ) : (
@@ -773,7 +842,24 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                       </span>
                     </div>
                     <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13.5, lineHeight: 1.65, color: 'var(--text-primary)' }}>
-                      {currentPage.content}
+                      <HighlightedText
+                        text={currentPage.content}
+                        highlightSnippet={
+                          documentPreviewFocus?.targetType === 'kb_doc' &&
+                          documentPreviewFocus.docId === doc.id &&
+                          documentPreviewFocus.pageNumber === currentPage.pageNumber
+                            ? documentPreviewFocus.highlightText
+                            : undefined
+                        }
+                        searchQuery={docSearch}
+                        autoScroll={
+                          Boolean(
+                            documentPreviewFocus?.targetType === 'kb_doc' &&
+                              documentPreviewFocus.docId === doc.id &&
+                              documentPreviewFocus.pageNumber === currentPage.pageNumber,
+                          )
+                        }
+                      />
                     </pre>
                     {kbExtraction && kbExtraction.tables.length > 0 && (
                       <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>

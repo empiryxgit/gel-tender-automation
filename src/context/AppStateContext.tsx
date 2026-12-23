@@ -92,6 +92,7 @@ import {
   ComplianceFinding,
   Department,
   DocumentFormat,
+  DocumentPreviewFocus,
   IntegrationStatus,
   KnowledgeApplicability,
   KnowledgeApprovalStatus,
@@ -369,6 +370,8 @@ interface AppStateContextValue {
   setKbListFilters: React.Dispatch<React.SetStateAction<KbListFilters>>;
   findingsFilterPreset: FindingsFilterPreset;
   setFindingsFilterPreset: React.Dispatch<React.SetStateAction<FindingsFilterPreset>>;
+  documentPreviewFocus: DocumentPreviewFocus | null;
+  setDocumentPreviewFocus: React.Dispatch<React.SetStateAction<DocumentPreviewFocus | null>>;
 
   // Backend integration status & live Phase 2 Tender/KB synchronization
   backendOnline: boolean;
@@ -407,7 +410,10 @@ interface AppStateContextValue {
   switchDemoUser: (userId: string) => void;
   startPreviewAsUser: (userId: string) => void;
   exitPreviewMode: () => void;
-  navigateToRoute: (route: string, opts?: { departmentId?: string; tenderId?: string }) => void;
+  navigateToRoute: (
+    route: string,
+    opts?: { departmentId?: string; tenderId?: string; docFocus?: DocumentPreviewFocus | null },
+  ) => void;
   setSelectedDepartmentId: (deptId: string) => void;
   setSelectedTenderId: (tenderId: string) => void;
   resetDemoData: () => void;
@@ -657,6 +663,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [tenderListFilters, setTenderListFilters] = useState<TenderListFilters>(DEFAULT_TENDER_LIST_FILTERS);
   const [kbListFilters, setKbListFilters] = useState<KbListFilters>(DEFAULT_KB_LIST_FILTERS);
   const [findingsFilterPreset, setFindingsFilterPreset] = useState<FindingsFilterPreset>(DEFAULT_FINDINGS_FILTER_PRESET);
+  const [documentPreviewFocus, setDocumentPreviewFocus] = useState<DocumentPreviewFocus | null>(null);
 
   const [users, setUsers] = useState<User[]>(initial.users);
   const [roles, setRoles] = useState<Role[]>(initial.roles);
@@ -1060,12 +1067,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return true;
   };
 
-  const navigateToRoute = (route: string, opts?: { departmentId?: string; tenderId?: string }) => {
+  const navigateToRoute = (
+    route: string,
+    opts?: { departmentId?: string; tenderId?: string; docFocus?: DocumentPreviewFocus | null },
+  ) => {
     if (opts?.departmentId && canAccessDept(opts.departmentId)) {
       setSelectedDepartmentId(opts.departmentId);
     }
     if (opts?.tenderId) {
       setSelectedTenderId(opts.tenderId);
+    }
+    if (opts?.docFocus !== undefined) {
+      setDocumentPreviewFocus(opts.docFocus);
     }
     setActiveRoute(route);
     window.location.hash = route;
@@ -3408,6 +3421,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setKbListFilters,
         findingsFilterPreset,
         setFindingsFilterPreset,
+        documentPreviewFocus,
+        setDocumentPreviewFocus,
         backendOnline,
         integrationStatus,
         refreshBackendData,
