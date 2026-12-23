@@ -17,7 +17,6 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
-  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -55,8 +54,6 @@ function renderModuleIcon(iconName: string) {
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
-    users,
-    loggedInUser,
     effectiveUser,
     effectiveUserRoles,
     isPreviewMode,
@@ -65,7 +62,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     isCurrentRouteAllowed,
     accessibleDepartments,
     selectedDepartmentId,
-    setSelectedDepartmentId,
     scopedTenders,
     scopedFindings,
     scopedBidders,
@@ -73,7 +69,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     notifications,
     toasts,
     navigateToRoute,
-    switchDemoUser,
     exitPreviewMode,
     markNotificationRead,
     markAllNotificationsRead,
@@ -373,69 +368,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           <div className="topbar-controls">
-            {/* Department Scope Selector */}
-            <select
-              className="select select-compact"
-              style={{ maxWidth: 205 }}
-              aria-label="Department selector"
-              value={selectedDepartmentId}
-              disabled={accessibleDepartments.length <= 1 && !effectiveUser.orgWideAccess}
-              onChange={(e) => setSelectedDepartmentId(e.target.value)}
-            >
-              {(effectiveUser.orgWideAccess || accessibleDepartments.length > 1) && (
-                <option value="ALL">
-                  {effectiveUser.orgWideAccess
-                    ? `All Departments (${accessibleDepartments.length})`
-                    : `Assigned Depts (${accessibleDepartments.length})`}
-                </option>
-              )}
-              {accessibleDepartments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.code} — {d.name}
-                </option>
-              ))}
-            </select>
-
-            {/* Demo User Switcher */}
-            {!isPreviewMode && (
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  background: 'var(--gel-orange-light)',
-                  border: '1px solid #F6CFA1',
-                  borderRadius: 8,
-                  padding: '3px 8px',
-                }}
-                title="Demo-only user switcher"
-              >
-                <UserCog size={14} color="var(--gel-orange-dark)" />
-                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--gel-orange-dark)' }}>DEMO USER:</span>
-                <select
-                  aria-label="Demo User Switcher"
-                  value={loggedInUser.id}
-                  onChange={(e) => switchDemoUser(e.target.value)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                    outline: 'none',
-                    cursor: 'pointer',
-                    maxWidth: 185,
-                  }}
-                >
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} {u.status === 'inactive' ? '(Inactive)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             {/* Notifications */}
             <div style={{ position: 'relative' }}>
               <button
@@ -592,7 +524,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                         logout();
                       }}
                     >
-                      <LogOut size={14} /> Sign Out / Switch Login
+                      <LogOut size={14} /> Sign Out
                     </button>
                   )}
                 </div>

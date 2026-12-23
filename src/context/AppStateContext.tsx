@@ -1130,7 +1130,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const logout = () => {
     setIsAuthenticated(false);
     setPreviewUserId(null);
-    notify('Signed out of Demo Session', 'info');
+    notify('Signed out', 'info');
   };
 
   const switchDemoUser = (userId: string) => {

@@ -1,7 +1,38 @@
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
-from app.models import DocumentChunkModel, KnowledgeDocumentModel, RoleModel, UserModel
+from app.models import (
+    DepartmentModel,
+    DepartmentTaskModel,
+    DocumentChunkModel,
+    KnowledgeDocumentModel,
+    RoleModel,
+    TenderModel,
+    UserModel,
+)
+
+LEGACY_DUMMY_USER_IDS = {
+    'usr-senior',
+    'usr-dept-civil',
+    'usr-po-civil',
+    'usr-po-it',
+    'usr-rev',
+    'usr-aud',
+}
+LEGACY_DUMMY_ROLE_IDS = {
+    'role-senior-officer',
+    'role-dept-head',
+    'role-procurement-officer',
+    'role-reviewer',
+    'role-auditor',
+}
+LEGACY_DUMMY_DEPT_IDS = {
+    'dept-civil',
+    'dept-elec',
+    'dept-fin',
+    'dept-it',
+    'dept-proc',
+}
 
 ALL_MENU_PERMISSIONS = [
     {'menuId': 'management-dashboard', 'actions': ['view', 'create', 'export']},
@@ -80,6 +111,22 @@ def seed_database(db: Session) -> None:
                 ch.effective_date = kdoc.effective_date
                 ch.expiry_date = kdoc.expiry_date
             db.commit()
+
+        # On PostgreSQL (production), purge any legacy dummy RBAC rows that old browser caches re-synced
+        if db.bind is not None and db.bind.dialect.name == 'postgresql':
+            removed_any = False
+            if db.query(UserModel).filter(UserModel.id.in_(LEGACY_DUMMY_USER_IDS)).delete(synchronize_session=False):
+                removed_any = True
+            if db.query(RoleModel).filter(RoleModel.id.in_(LEGACY_DUMMY_ROLE_IDS)).delete(synchronize_session=False):
+                removed_any = True
+            for dept in db.query(DepartmentModel).filter(DepartmentModel.id.in_(LEGACY_DUMMY_DEPT_IDS)).all():
+                has_tender = db.query(TenderModel.id).filter(TenderModel.department_id == dept.id).first() is not None
+                has_task = db.query(DepartmentTaskModel.id).filter(DepartmentTaskModel.department_id == dept.id).first() is not None
+                if not has_tender and not has_task:
+                    db.delete(dept)
+                    removed_any = True
+            if removed_any:
+                db.commit()
         return
 
     super_role = RoleModel(

@@ -225,7 +225,7 @@ export const SeniorDashboard: React.FC = () => {
             <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>
               {isDeptDashMode ? 'Department Compliance Dashboard' : 'Organization-Wide Compliance Dashboard'}
             </h1>
-            <ToneBadge tone="green">Database Workflow States (No AI Estimates)</ToneBadge>
+           
           </div>
           <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginTop: 2 }}>
             {isDeptDashMode && focusedDept

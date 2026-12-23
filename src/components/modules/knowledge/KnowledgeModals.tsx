@@ -268,7 +268,7 @@ export const UploadKnowledgeModal: React.FC<{
       open={open}
       onClose={onClose}
       title="Upload Knowledge Document"
-      subtitle="Register a procurement rule, policy, circular, template, or checklist (Stage 1 Simulated Upload)"
+      subtitle="Register a procurement rule, policy, circular, template, or checklist"
       size="lg"
       footer={
         <>

@@ -21,7 +21,12 @@ from app.database import (
 from app.models import AuditLogModel, DepartmentModel, RoleModel, UserModel
 from app.routers import analysis, bidders, knowledge, policy_applicability, rag, tenders, workflow
 from app.schemas import IntegrationStatusResponse
-from app.seed import seed_database
+from app.seed import (
+    LEGACY_DUMMY_DEPT_IDS,
+    LEGACY_DUMMY_ROLE_IDS,
+    LEGACY_DUMMY_USER_IDS,
+    seed_database,
+)
 from app.services.metrics import (
     HTTP_ERRORS_TOTAL,
     HTTP_REQUESTS_TOTAL,
@@ -427,6 +432,10 @@ def sync_rbac(
     payload_depts = payload.get('departments', [])
     payload_roles = payload.get('roles', [])
     payload_users = payload.get('users', [])
+    if db.bind is not None and db.bind.dialect.name == 'postgresql':
+        payload_depts = [d for d in payload_depts if d.get('id') not in LEGACY_DUMMY_DEPT_IDS]
+        payload_roles = [r for r in payload_roles if r.get('id') not in LEGACY_DUMMY_ROLE_IDS]
+        payload_users = [u for u in payload_users if u.get('id') not in LEGACY_DUMMY_USER_IDS]
     payload_dept_ids = {d['id'] for d in payload_depts if d.get('id')}
     payload_user_ids = {u['id'] for u in payload_users if u.get('id')}
 

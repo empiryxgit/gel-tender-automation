@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   BookOpen,
   Clock,
-  Database,
   ExternalLink,
   FileText,
   History,
@@ -12,7 +10,6 @@ import {
   Search,
   Send,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -21,7 +18,6 @@ import { useAppState } from '../../context/AppStateContext';
 import {
   BackendChatSession,
   deleteRagSessionApi,
-  fetchChunkSummaryApi,
   fetchRagSessionsApi,
   ragChatApi,
 } from '../../services/apiClient';
@@ -88,7 +84,6 @@ export const AiAssistant: React.FC = () => {
   const [loadingChat, setLoadingChat] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>(undefined);
   const [backendSessions, setBackendSessions] = useState<BackendChatSession[]>([]);
-  const [chunkCount, setChunkCount] = useState<{ totalChunks: number; currentVersionChunks: number } | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -108,9 +103,6 @@ export const AiAssistant: React.FC = () => {
     fetchRagSessionsApi(effectiveUser.id)
       .then((res) => setBackendSessions(res.items))
       .catch(() => setBackendSessions([]));
-    fetchChunkSummaryApi(effectiveUser.id)
-      .then(setChunkCount)
-      .catch(() => setChunkCount(null));
   }, [backendOnline, effectiveUser.id]);
 
   const displayedSessions = backendOnline ? backendSessions : chatSessions;
@@ -243,36 +235,7 @@ export const AiAssistant: React.FC = () => {
         </ToneBadge>
       </div>
 
-      {/* RAG Status Notice */}
-      {!ragReady ? (
-        <div
-          style={{
-            padding: '12px 16px',
-            borderRadius: 10,
-            background: 'var(--gel-orange-light)',
-            border: '1px solid #F3D1AE',
-            color: 'var(--gel-orange-dark)',
-            fontSize: 12.5,
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 10,
-          }}
-        >
-          <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <strong>AI Search Not Yet Enabled:</strong> Conversational retrieval and generative responses are not enabled in this environment yet. Role permissions, Department Isolation, and Security Guardrails remain actively enforced.
-          </div>
-        </div>
-      ) : (
-        <div className="demo-banner" style={{ background: 'var(--gel-green-light)', borderColor: '#B6DFC3', color: 'var(--gel-green-dark)' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Database size={14} /> <strong>Indexed Knowledge Base Active</strong> · Indexed Chunks: {chunkCount?.currentVersionChunks ?? 0} current / {chunkCount?.totalChunks ?? 0} total
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <ShieldCheck size={14} /> 9 AI Guardrails Active
-          </span>
-        </div>
-      )}
+      
 
       {/* Submenu Tabs */}
       <div className="card">

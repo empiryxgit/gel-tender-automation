@@ -270,7 +270,7 @@ export const ReportsAudit: React.FC = () => {
 </head><body>
 <h1>Gujarat Energy Limited — ${reportType}</h1>
 <p><strong>Generated:</strong> 2026-12-20 11:30 IST | Scope: ${deptFilter === 'ALL' ? 'All Authorized Departments' : accessibleDepartments.find((d) => d.id === deptFilter)?.name}</p>
-<p><em>Stage 1 Simulated Printable PDF/HTML Report.</em></p>
+<p><em>Printable Compliance Report — Gujarat Energy Limited.</em></p>
 <table><tr><th>Filtered Tenders</th><th>Filtered Bidders</th><th>Audit Events</th><th>Authoritative KB Rules</th></tr>
 <tr><td>${filteredTenders.length}</td><td>${filteredBidders.length}</td><td>${filteredAuditLogs.length}</td><td>${activeAuthoritativeKnowledgeDocs.length}</td></tr></table>
 </body></html>`;

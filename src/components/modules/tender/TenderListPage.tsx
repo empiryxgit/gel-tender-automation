@@ -453,7 +453,7 @@ export const TenderListPage: React.FC = () => {
         open={Boolean(confirmDeleteTender)}
         onClose={() => setConfirmDeleteTender(null)}
         title="Confirm Delete Tender Record"
-        subtitle="This action removes the tender from the Stage 1 demo state."
+        subtitle="This action removes the selected tender record and its associated documents."
         footer={
           <>
             <button type="button" className="btn btn-secondary" onClick={() => setConfirmDeleteTender(null)}>Cancel</button>

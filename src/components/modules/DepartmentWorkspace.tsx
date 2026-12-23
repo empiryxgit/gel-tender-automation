@@ -242,10 +242,7 @@ export const DepartmentWorkspace: React.FC = () => {
             <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>{dept.name} Department Workspace</h1>
             <ToneBadge tone="blue">{dept.code}</ToneBadge>
             <ToneBadge tone={dept.active ? 'green' : 'red'}>{dept.active ? 'Active' : 'Inactive'}</ToneBadge>
-          </div>
-          <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginTop: 3 }}>
-            Department Head: <strong>{dept.headName}</strong> · Last Activity: {dept.lastActivity} · Scoped for {effectiveUser.name}
-          </p>
+          </div>          
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>

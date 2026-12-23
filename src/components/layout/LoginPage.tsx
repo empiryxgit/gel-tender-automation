@@ -64,7 +64,7 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <div style={{ fontSize: 12, color: 'var(--text-secondary)', borderTop: '1px solid #D3E1EC', paddingTop: 14 }}>
-          Gujarat Energy Limited · Tender Compliance Assistant (Stage 1 Interactive Prototype)
+          Gujarat Energy Limited · Tender Compliance Assistant
         </div>
       </section>
 

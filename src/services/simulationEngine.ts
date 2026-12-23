@@ -388,7 +388,7 @@ export function generateSimulatedChatReply(
       tender?.documents.map((d) => `• **${d.name}** (${d.format}, ${d.currentVersion}, ${d.pages} pages)`).join('\n') ??
       'No documents attached.';
     return {
-      text: `**Documents Indexed for ${ref}:**\n\n${docList}\n\nAll files are scoped to your authorized department access in the Stage 1 simulated workspace.`,
+      text: `**Documents Indexed for ${ref}:**\n\n${docList}\n\nAll files are scoped to your authorized department access.`,
       citations: tender?.documents.map((d) => ({ docName: d.name, section: d.currentVersion, page: 1 })) ?? [],
     };
   }

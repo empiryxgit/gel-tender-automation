@@ -14,7 +14,6 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  ShieldCheck,
   Trash2,
   Unlock,
   Upload,
@@ -415,13 +414,6 @@ export const BidderEvaluation: React.FC = () => {
           </div>
         </div>
       )}
-
-      <div className="ai-notice">
-        <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-        <div>
-          <strong>Human Evaluation Governance Rule:</strong> Simulated AI never automatically rejects or declares a winning bidder. All criterion checks and two-envelope evaluations require authorized human committee review.
-        </div>
-      </div>
 
       {/* =================================================================== */}
       {/* TAB 1: BIDDER LIST (CROSS-TENDER AUTHORIZED WORK QUEUE)             */}
