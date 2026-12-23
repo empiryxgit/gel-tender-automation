@@ -589,7 +589,7 @@ export const SeniorDashboard: React.FC = () => {
             <div className="card-header">
               <div>
                 <h3 style={{ fontSize: 15 }}>Tender Analysis Completion Trend</h3>
-                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>6-month simulated throughput (%)</span>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>6-month compliance throughput (%)</span>
               </div>
               <ToneBadge tone={filteredTenders.length > 0 ? 'green' : 'neutral'}>
                 <CheckCircle2 size={12} />{' '}

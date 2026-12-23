@@ -354,7 +354,7 @@ async def upload_knowledge_document(
             submission_date=_today_iso(),
             review_date='Pending',
             decision='Submitted for Review' if submitForApproval else 'Uploaded — Pending Review Submission',
-            comments=f'Stored in {blob_res.storage_mode}',
+            comments='Document file uploaded to Knowledge Library',
             status=initial_approval,
         )
     )
@@ -365,7 +365,7 @@ async def upload_knowledge_document(
             timestamp=now,
             actor=ctx.user.name,
             action='Uploaded Knowledge Document',
-            detail=f'Uploaded {filename} ({version}, {blob_res.size_label}) -> {blob_res.storage_mode}; extraction queued',
+            detail=f'Uploaded {filename} ({version}, {blob_res.size_label}); queued for document processing',
         )
     )
     db.add(

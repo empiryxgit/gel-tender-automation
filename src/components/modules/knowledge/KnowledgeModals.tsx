@@ -424,10 +424,10 @@ export const UploadKnowledgeModal: React.FC<{
           />
         </div>
 
-        {/* Simulated File Upload */}
+        {/* File Upload */}
         <div style={{ padding: 12, borderRadius: 8, border: '1px dashed var(--border-strong)', background: 'var(--bg-subtle)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600 }}>Source File Upload (Simulated PDF, DOCX, XLSX)</div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>Source File Upload (PDF, DOCX, XLSX)</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => applySampleFile('GEL_Circular_2026.pdf', 'PDF')}>
                 Use Sample PDF
@@ -454,7 +454,7 @@ export const UploadKnowledgeModal: React.FC<{
           </div>
           {fileObj && (
             <div style={{ fontSize: 12, color: 'var(--gel-green-dark)', marginTop: 6, fontWeight: 600 }}>
-              Real File Attached: {fileObj.name} ({(fileObj.size / 1024).toFixed(1)} KB) — ready for Blob upload &amp; background extraction.
+              File Attached: {fileObj.name} ({(fileObj.size / 1024).toFixed(1)} KB) — ready for upload and document indexing.
             </div>
           )}
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, marginTop: 8, cursor: 'pointer' }}>

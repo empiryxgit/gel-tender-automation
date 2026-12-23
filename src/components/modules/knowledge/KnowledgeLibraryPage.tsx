@@ -498,7 +498,7 @@ export const KnowledgeLibraryPage: React.FC = () => {
             </span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-            Only <strong>Approved</strong> &amp; <strong>Applicable</strong> documents act as authoritative RAG compliance rules.
+            Only <strong>Approved</strong> &amp; <strong>Applicable</strong> documents act as authoritative compliance rules.
           </div>
         </div>
 

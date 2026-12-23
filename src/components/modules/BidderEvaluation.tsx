@@ -252,9 +252,9 @@ export const BidderEvaluation: React.FC = () => {
     ]);
     const csv = [
       ['Tender Reference', activeTender.referenceNo],
-      ['Disclaimer', 'Simulated AI Assistive Matrix — Final bidder qualification rests solely with GEL Evaluation Committee'],
+      ['Disclaimer', 'AI Assistive Compliance Matrix — Final bidder qualification rests solely with GEL Evaluation Committee'],
       [],
-      ['Vendor Code', 'Bidder Name', 'Simulated Compliance %', 'Status', 'Missing Documents', 'Technical Deviations'],
+      ['Vendor Code', 'Bidder Name', 'Compliance Score %', 'Status', 'Missing Documents', 'Technical Deviations'],
       ...rows,
     ]
       .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
@@ -448,7 +448,7 @@ export const BidderEvaluation: React.FC = () => {
             </select>
             <select className="select" value={listStatusFilter} onChange={(e) => setListStatusFilter(e.target.value)}>
               <option value="ALL">All Evaluation Statuses</option>
-              <option value="Completed (Simulated AI)">Completed (Simulated AI)</option>
+              <option value="Completed (Simulated AI)">Completed (AI Assessment)</option>
               <option value="Under Human Review">Under Human Review</option>
               <option value="Clarification Awaited">Clarification Awaited</option>
               <option value="Approved">Approved</option>
@@ -644,7 +644,7 @@ export const BidderEvaluation: React.FC = () => {
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <ToneBadge tone={getStatusTone(activeBidder.evaluationStatus)}>{activeBidder.evaluationStatus}</ToneBadge>
                 <ToneBadge tone={activeBidder.isAzureAiUsed ? 'green' : 'neutral'}>
-                  {activeBidder.isAzureAiUsed ? 'Azure OpenAI' : activeBidder.analysisMode === 'seeded_baseline' ? 'Seeded NIT Baseline' : 'Deterministic Engine'}
+                  {activeBidder.isAzureAiUsed ? 'AI Assessment' : activeBidder.analysisMode === 'seeded_baseline' ? 'NIT Baseline' : 'Rule-Based Check'}
                 </ToneBadge>
                 <ToneBadge tone={activeBidder.missingDocuments.length > 0 ? 'orange' : 'green'}>
                   <FileWarning size={12} /> {activeBidder.missingDocuments.length} Missing Docs
@@ -829,7 +829,7 @@ export const BidderEvaluation: React.FC = () => {
             <div className="card card-body" style={{ textAlign: 'center', padding: 36 }}>
               <h3 style={{ marginBottom: 6 }}>No Bidders Found for {activeTender?.referenceNo}</h3>
               <p style={{ color: 'var(--text-secondary)', marginBottom: 14 }}>
-                Select a different tender or upload a simulated bidder package.
+                Select a different tender or upload a bidder submission package.
               </p>
               {canUpload && (
                 <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>
@@ -1111,7 +1111,7 @@ export const BidderEvaluation: React.FC = () => {
           </div>
           {!newBidderFileObj && (
             <div>
-              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Or Fallback File Name *</label>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Or Document File Name *</label>
               <input className="input" value={newBidderFile} onChange={(e) => setNewBidderFile(e.target.value)} required />
             </div>
           )}

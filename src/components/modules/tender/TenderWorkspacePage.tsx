@@ -772,7 +772,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
 
           {analyzingTenderId === tender.id && (
             <div className="demo-banner">
-              <span>Running simulated compliance verification across completeness, formatting, clause consistency, and procurement rules...</span>
+              <span>Running compliance verification across completeness, formatting, clause consistency, and procurement rules...</span>
             </div>
           )}
 
@@ -894,7 +894,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
             <div>
               <h2 style={{ fontSize: 16 }}>Bidder Submissions &amp; Evaluation ({tenderBidders.length})</h2>
               <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                Advisory compliance scoring — simulated AI never automatically disqualifies any bidder.
+                Advisory compliance scoring — automated checks never automatically disqualify any bidder.
               </span>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1383,15 +1383,6 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
               </ToneBadge>
             </div>
 
-            {previewExtraction?.isMockExtraction && (
-              <div className="ai-notice">
-                <AlertCircle size={16} style={{ flexShrink: 0 }} />
-                <span>
-                  <strong>Explicit Integration Mock Notice:</strong> Azure AI Document Intelligence credentials are not configured; pages shown below were parsed via local fallback (`pypdf`/`python-docx`/`openpyxl`) or seeded NIT index. <strong>Scanned image PDFs require live Azure DI for OCR.</strong>
-                </span>
-              </div>
-            )}
-
             {(previewExtraction?.status === 'Failed' || previewError || previewDoc.errorMessage) && (
               <div style={{ padding: 12, borderRadius: 8, background: 'var(--gel-red-light)', border: '1px solid #F3B3B4', color: 'var(--gel-red-dark)', fontSize: 13 }}>
                 <strong>Extraction Failed:</strong> {previewExtraction?.errorMessage ?? previewError ?? previewDoc.errorMessage}
@@ -1437,7 +1428,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
                               Clear Highlight
                             </button>
                           )}
-                          {p.isScannedFallback && <ToneBadge tone="orange">Scanned Page (Azure OCR Required)</ToneBadge>}
+                          {p.isScannedFallback && <ToneBadge tone="orange">Scanned Image Page</ToneBadge>}
                         </div>
                       </div>
                       <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.55 }}>
@@ -1472,7 +1463,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
               </>
             ) : (
               <div style={{ padding: 14, borderRadius: 8, border: '1px solid var(--border-color)', fontSize: 13, lineHeight: 1.6 }}>
-                <strong>Offline Fallback Preview:</strong> Start the FastAPI backend to load stored page-by-page extractions and BOQ tables.
+                <strong>Preview Unavailable Offline:</strong> Reconnect to the compliance portal service to view extracted document pages and BOQ tables.
               </div>
             )}
           </div>
@@ -1612,7 +1603,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
         open={Boolean(viewBidder)}
         onClose={() => setViewBidder(null)}
         title={`Bidder Evaluation — ${viewBidder?.bidderName ?? ''}`}
-        subtitle={`${viewBidder?.vendorCode ?? ''} · Simulated AI never automatically disqualifies any bidder`}
+        subtitle={`${viewBidder?.vendorCode ?? ''} · Advisory evaluation — automated checks never disqualify any bidder`}
         size="lg"
       >
         {viewBidder && (

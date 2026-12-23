@@ -256,7 +256,7 @@ export const ReportsAudit: React.FC = () => {
     const fileName = `GEL_${reportType.replace(/\s+/g, '_')}.csv`;
     triggerMockFileDownload(fileName, csvContent, 'text/csv;charset=utf-8');
     recordExportAudit(reportType, tenderFilter === 'ALL' ? 'SCOPED-REPORTS' : scopedTenders.find((t) => t.id === tenderFilter)?.referenceNo);
-    notify(`Downloaded simulated Excel/CSV: ${fileName}`, 'success');
+    notify(`Downloaded Excel/CSV: ${fileName}`, 'success');
   };
 
   const handleSimulatedPdfDownload = (reportType: ReportType) => {
@@ -277,7 +277,7 @@ export const ReportsAudit: React.FC = () => {
     const fileName = `GEL_${reportType.replace(/\s+/g, '_')}_Printable.html`;
     triggerMockFileDownload(fileName, htmlSummary, 'text/html;charset=utf-8');
     recordExportAudit(`${reportType} (PDF/Printable)`);
-    notify(`Exported simulated PDF/printable report (${fileName})`, 'success');
+    notify(`Exported printable report (${fileName})`, 'success');
   };
 
   const previewTargetTender =

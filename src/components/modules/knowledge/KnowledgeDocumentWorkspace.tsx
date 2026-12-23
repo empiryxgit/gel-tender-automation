@@ -267,7 +267,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
       try {
         await downloadBackendDocument(effectiveUser.id, `/knowledge/${encodeURIComponent(doc.id)}/download`, doc.fileName);
         recordExportAudit(`Downloaded KB Document (${doc.version})`, doc.ruleReference);
-        notify(`Downloaded ${doc.fileName} (${doc.version}) from backend storage`, 'success');
+        notify(`Downloaded ${doc.fileName} (${doc.version})`, 'success');
         return;
       } catch (err) {
         notify(`Download failed: ${err instanceof Error ? err.message : 'Failed'}`, 'error');
@@ -279,7 +279,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
       `${doc.name}\nReference: ${doc.ruleReference}\nAuthority: ${doc.issuingAuthority}\nVersion: ${doc.version}\nStatus: ${doc.approvalStatus}\nEffective Date: ${doc.effectiveDate}\n\n${doc.summary}\n\n${doc.samplePages.map((p) => `--- Page ${p.pageNumber}: ${p.heading} ---\n${p.content}`).join('\n\n')}`,
     );
     recordExportAudit(`Downloaded KB Document (${doc.version})`, doc.ruleReference);
-    notify(`Downloaded simulated copy of ${doc.ruleReference} (${doc.version})`, 'success');
+    notify(`Downloaded ${doc.ruleReference} (${doc.version})`, 'success');
   };
 
   const handleSaveApplicability = () => {
@@ -375,7 +375,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
           }}
         >
           <Loader2 size={16} />
-          Simulated OCR &amp; Rule Extraction in progress... Metadata will become editable shortly.
+          Document processing &amp; rule indexing in progress... Metadata will become editable shortly.
         </div>
       )}
 

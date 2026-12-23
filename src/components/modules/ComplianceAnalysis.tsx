@@ -350,7 +350,7 @@ export const ComplianceAnalysis: React.FC = () => {
                 <ToneBadge tone={getStatusTone(workspaceTender.analysisStatus)}>{workspaceTender.analysisStatus}</ToneBadge>
                 {latestWsRun?.analysisMode && (
                   <ToneBadge tone={latestWsRun.isAzureAiUsed ? 'green' : 'neutral'}>
-                    {latestWsRun.isAzureAiUsed ? 'Azure OpenAI + Rules' : 'Deterministic Document & Rule Engine'}
+                    {latestWsRun.isAzureAiUsed ? 'AI Compliance Engine' : 'Rule-Based Compliance Check'}
                   </ToneBadge>
                 )}
               </div>
@@ -1026,7 +1026,7 @@ export const ComplianceAnalysis: React.FC = () => {
                       <td style={{ fontSize: 12 }}>
                         <div><strong>{run.scopeType === 'selected_sections' ? 'Selected Sections' : 'Full Tender'}</strong></div>
                         <div style={{ color: 'var(--text-muted)' }}>
-                          {run.isAzureAiUsed ? 'Azure OpenAI + Rules' : run.analysisMode === 'seeded_baseline' ? 'Seeded NIT Baseline' : 'Deterministic Engine'}
+                          {run.isAzureAiUsed ? 'AI Compliance Engine' : run.analysisMode === 'seeded_baseline' ? 'NIT Baseline' : 'Rule-Based Check'}
                         </div>
                       </td>
                       <td>{run.initiatedBy}</td>
@@ -1148,7 +1148,7 @@ export const ComplianceAnalysis: React.FC = () => {
             <div className="grid-2" style={{ gap: 10, fontSize: 13 }}>
               <div><strong>Initiated By:</strong> {inspectedRun.initiatedBy}</div>
               <div><strong>Scope:</strong> {inspectedRun.scopeType === 'selected_sections' ? `Selected Sections (${(inspectedRun.selectedSections ?? []).join(', ')})` : 'Full Tender'}</div>
-              <div><strong>Engine Mode:</strong> {inspectedRun.isAzureAiUsed ? 'Azure OpenAI + Rules' : inspectedRun.analysisMode || 'deterministic_rule_engine'}</div>
+              <div><strong>Verification Method:</strong> {inspectedRun.isAzureAiUsed ? 'AI Compliance Engine' : 'Rule-Based Compliance Check'}</div>
               <div><strong>Status:</strong> {inspectedRun.status}</div>
               <div><strong>Started:</strong> {inspectedRun.startedAt}</div>
               <div><strong>Completed:</strong> {inspectedRun.completedAt}</div>
@@ -1375,10 +1375,10 @@ const FindingEvidenceModal: React.FC<{
           <ToneBadge tone="neutral">AI Confidence: {finding.confidenceScore}%</ToneBadge>
           <ToneBadge tone="blue">
             {finding.analysisSource === 'azure_openai'
-              ? 'Azure OpenAI + Rule Engine'
+              ? 'AI Compliance Engine'
               : finding.analysisSource === 'seeded_baseline'
-                ? 'NIT Seeded Baseline'
-                : 'Deterministic Rule Engine'}
+                ? 'NIT Baseline'
+                : 'Rule-Based Check'}
           </ToneBadge>
         </div>
 

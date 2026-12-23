@@ -384,7 +384,7 @@ export const ReviewWorkbench: React.FC = () => {
       <div className="grid-2">
         <div className="card card-body" style={{ borderLeft: '4px solid var(--gel-blue)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>STAGE A: SIMULATED AI SCAN COMPLETION</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>STAGE A: AUTOMATED COMPLIANCE SCAN COMPLETION</div>
             <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{aiCompletedCount} / {scopedTenders.length} Scoped Tenders</div>
           </div>
           <Sparkles size={26} color="var(--gel-blue)" />

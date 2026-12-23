@@ -487,8 +487,8 @@ async def upload_tender_document(
             tender_id=tender_id,
             timestamp=now,
             actor=ctx.user.name,
-            action='Document Uploaded (Queued Extraction)',
-            detail=f'Stored {filename} ({version}, {blob_res.size_label}) in {blob_res.storage_mode}; queued background extraction',
+            action='Document Uploaded (Queued Processing)',
+            detail=f'Uploaded {filename} ({version}, {blob_res.size_label}); queued for document processing',
         )
     )
     record_security_or_workflow_audit(

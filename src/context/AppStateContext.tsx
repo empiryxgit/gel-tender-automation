@@ -1939,9 +1939,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           tender.departmentId,
           dept?.name ?? '',
           'Uploaded',
-          `${res.processingStatus} (${res.storageMode})`,
+          res.processingStatus,
         );
-        notify(`Uploaded ${fileName} (${res.version}) -> ${res.storageMode}. Extracting in background...`, 'info');
+        notify(`Uploaded ${fileName} (${res.version}). Processing document in background...`, 'info');
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Upload failed';
@@ -2118,7 +2118,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             res.analysisStatus,
           );
           notify(
-            `${res.run.scopeType === 'selected_sections' ? 'Section re-analysis' : 'Compliance scan'} complete for ${tender.referenceNo}: ${res.run.findingsCount} finding(s) [${res.isAzureAiUsed ? 'Azure OpenAI + Rules' : 'Deterministic Engine'}]`,
+            `${res.run.scopeType === 'selected_sections' ? 'Section re-analysis' : 'Compliance scan'} complete for ${tender.referenceNo}: ${res.run.findingsCount} finding(s)`,
             'success',
           );
         })
@@ -2874,7 +2874,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .then((created) => {
           setKnowledgeBase((prev) => [created, ...prev]);
           appendAudit(`Uploaded KB Document: ${created.name}`, created.ruleReference, deptId, created.department, 'New', created.processingStatus ?? 'Uploaded');
-          notify(`Uploaded "${created.name}" (${created.storageMode ?? 'backend'}) — extracting in background...`, 'info');
+          notify(`Uploaded "${created.name}" — processing document in background...`, 'info');
         })
         .catch((err) => notify(`KB Upload Failed: ${err.message}`, 'error'));
       return 'pending-backend-id';
@@ -3302,7 +3302,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .then((updated) => {
           setKnowledgeBase((prev) => prev.map((d) => (d.id === docId ? updated : d)));
           appendAudit(`Added KB Version ${ver}`, target.ruleReference, deptId, target.department, target.version, `${ver} (Uploaded)`);
-          notify(`Uploaded version ${ver} (${updated.storageMode ?? 'backend'}) — extracting in background...`, 'info');
+          notify(`Uploaded version ${ver} — processing document in background...`, 'info');
         })
         .catch((err) => notify(`Version Upload Failed: ${err.message}`, 'error'));
       return true;
