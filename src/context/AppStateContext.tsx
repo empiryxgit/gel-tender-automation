@@ -287,11 +287,17 @@ function getInitialPersistedState(): PersistedState {
           }
           return doc;
         });
-        const migratedUsers: User[] = parsed.users.map((u) =>
-          u.id === 'usr-super' && u.email === 'r.mehta@gujarat-energy.com'
-            ? { ...u, email: 'superadmin@gujarat-energy.com' }
-            : u,
-        );
+        const migratedUsers: User[] = parsed.users.map((u) => {
+          if (u.id === 'usr-super') {
+            const nextEmail = u.email === 'r.mehta@gujarat-energy.com' ? 'superadmin@gujarat-energy.com' : u.email;
+            const nextName = u.name === 'Rajeshwar Mehta' ? 'Kunal Badhwar' : u.name;
+            const nextInitials = u.name === 'Rajeshwar Mehta' ? 'KB' : u.initials;
+            if (nextEmail !== u.email || nextName !== u.name || nextInitials !== u.initials) {
+              return { ...u, email: nextEmail, name: nextName, initials: nextInitials };
+            }
+          }
+          return u;
+        });
         return {
           isAuthenticated: Boolean(parsed.isAuthenticated),
           loggedInUserId: parsed.loggedInUserId ?? INITIAL_USERS[0].id,

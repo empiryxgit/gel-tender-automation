@@ -78,6 +78,10 @@ def seed_database(db: Session) -> None:
         existing_super = db.query(UserModel).filter(UserModel.id == 'usr-super').first()
         if existing_super:
             changed = False
+            if existing_super.name == 'Rajeshwar Mehta':
+                existing_super.name = 'Kunal Badhwar'
+                existing_super.initials = 'KB'
+                changed = True
             if existing_super.email in ('r.mehta@gujarat-energy.com', ''):
                 conflict = (
                     db.query(UserModel)
@@ -140,10 +144,10 @@ def seed_database(db: Session) -> None:
 
     super_user = UserModel(
         id='usr-super',
-        name='Rajeshwar Mehta',
+        name='Kunal Badhwar',
         title='Super Administrator — Procurement Governance',
         email='superadmin@gujarat-energy.com',
-        initials='RM',
+        initials='KB',
         employee_code='GEL-1002',
         department_ids_json=[],
         role_ids_json=['role-super-admin'],

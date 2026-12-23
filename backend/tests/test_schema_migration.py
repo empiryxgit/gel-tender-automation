@@ -263,11 +263,15 @@ def test_dynamic_login_superadmin_and_created_user() -> None:
         try:
             super_u = db.query(UserModel).filter(UserModel.id == 'usr-super').first()
             assert super_u is not None
+            super_u.name = 'Rajeshwar Mehta'
+            super_u.initials = 'RM'
             super_u.email = 'r.mehta@gujarat-energy.com'
             super_u.password_hash = ''
             db.commit()
             seed_database(db)
             db.refresh(super_u)
+            assert super_u.name == 'Kunal Badhwar'
+            assert super_u.initials == 'KB'
             assert super_u.email == 'superadmin@gujarat-energy.com'
             assert super_u.password_hash.startswith('pbkdf2_sha256$')
         finally:

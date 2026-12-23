@@ -536,14 +536,13 @@ def sync_rbac(
         new_roles = u.get('roleIds', [])
         new_depts = u.get('departmentIds', [])
         new_status = u.get('status', 'active')
+        incoming_name = u.get('name', '')
         incoming_email = u.get('email', '')
-        if (
-            u['id'] == 'usr-super'
-            and existing
-            and existing.email == 'superadmin@gujarat-energy.com'
-            and incoming_email == 'r.mehta@gujarat-energy.com'
-        ):
-            incoming_email = 'superadmin@gujarat-energy.com'
+        if u['id'] == 'usr-super':
+            if existing and existing.email == 'superadmin@gujarat-energy.com' and incoming_email == 'r.mehta@gujarat-energy.com':
+                incoming_email = 'superadmin@gujarat-energy.com'
+            if incoming_name == 'Rajeshwar Mehta':
+                incoming_name = 'Kunal Badhwar'
         safe_email, safe_emp_code = _resolve_unique_user_fields(
             incoming_email,
             u.get('employeeCode', ''),
@@ -553,12 +552,14 @@ def sync_rbac(
         if existing:
             if existing.role_ids_json != new_roles or existing.department_ids_json != new_depts or existing.status != new_status:
                 _audit_perm(
-                    f'Modified Access Mapping for {u["name"]}',
+                    f'Modified Access Mapping for {incoming_name}',
                     u['id'],
                     f'roles={len(existing.role_ids_json or [])}, status={existing.status}',
                     f'roles={len(new_roles)}, status={new_status}',
                 )
-            existing.name = u['name']
+            existing.name = incoming_name
+            if u['id'] == 'usr-super' and incoming_name == 'Kunal Badhwar':
+                existing.initials = 'KB'
             existing.title = u.get('title', '')
             existing.email = safe_email
             existing.employee_code = safe_emp_code

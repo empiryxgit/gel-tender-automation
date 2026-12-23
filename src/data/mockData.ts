@@ -29,10 +29,10 @@ export const INITIAL_ROLES: Role[] = [
 export const INITIAL_USERS: User[] = [
   {
     id: 'usr-super',
-    name: 'Rajeshwar Mehta',
+    name: 'Kunal Badhwar',
     title: 'Super Administrator — Procurement Governance',
     email: 'superadmin@gujarat-energy.com',
-    initials: 'RM',
+    initials: 'KB',
     employeeCode: 'GEL-1002',
     departmentIds: [],
     roleIds: ['role-super-admin'],

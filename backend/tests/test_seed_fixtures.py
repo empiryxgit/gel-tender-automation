@@ -213,8 +213,8 @@ def seed_test_fixtures(db: Session) -> None:
 
     users = [
         UserModel(
-            id='usr-super', name='Rajeshwar Mehta', title='Super Administrator — Procurement Governance',
-            email='r.mehta@gujarat-energy.com', initials='RM', employee_code='GEL-1002',
+            id='usr-super', name='Kunal Badhwar', title='Super Administrator — Procurement Governance',
+            email='r.mehta@gujarat-energy.com', initials='KB', employee_code='GEL-1002',
             department_ids_json=['dept-elec', 'dept-mech', 'dept-proj', 'dept-proc', 'dept-fin'],
             role_ids_json=['role-super-admin'], status='active', org_wide_access=True,
         ),
@@ -848,7 +848,7 @@ def seed_test_fixtures(db: Session) -> None:
 
     db.add(AuditLogModel(
         id='aud-seed-1',
-        user_name='Rajeshwar Mehta',
+        user_name='Kunal Badhwar',
         role_label='Super Administrator',
         action='Initialized Phase 2 Database Baseline (Tenders 373449 & 369047 + NIT Knowledge Library)',
         tender_ref='SYSTEM-SEED',
