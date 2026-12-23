@@ -120,28 +120,36 @@ export const TenderListPage: React.FC = () => {
     notify(`Exported ${filteredTenders.length} tender record(s)`, 'success');
   };
 
-  const handleRegisterTender = (e: React.FormEvent) => {
+  const [savingTender, setSavingTender] = useState(false);
+
+  const handleRegisterTender = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regTitle.trim()) return;
-    const ok = registerExistingTender({
-      referenceNo: regRef.trim(),
-      title: regTitle.trim(),
-      departmentId: regDeptId,
-      category: regCategory,
-      procurementCategory: regCategory,
-      procurementType: regProcType,
-      procurementMethod: regProcMethod,
-      estimatedValueCr: Number(regVal) || 10,
-      publicationDate: regPubDate,
-      submissionDeadline: regDeadline,
-      locationJurisdiction: regLocation.trim() || 'Gujarat State',
-      specialConditionsText: regSpecial.trim(),
-      assignedOfficer: regOfficer,
-    });
-    if (ok) {
-      setRegisterOpen(false);
-      setRegTitle('');
-      setRegSpecial('');
+    if (!regTitle.trim() || savingTender) return;
+    setSavingTender(true);
+    try {
+      const createdId = await registerExistingTender({
+        referenceNo: regRef.trim(),
+        title: regTitle.trim(),
+        departmentId: regDeptId,
+        category: regCategory,
+        procurementCategory: regCategory,
+        procurementType: regProcType,
+        procurementMethod: regProcMethod,
+        estimatedValueCr: Number(regVal) || 10,
+        publicationDate: regPubDate,
+        submissionDeadline: regDeadline,
+        locationJurisdiction: regLocation.trim() || 'Gujarat State',
+        specialConditionsText: regSpecial.trim(),
+        assignedOfficer: regOfficer,
+      });
+      if (createdId) {
+        setRegisterOpen(false);
+        setRegTitle('');
+        setRegSpecial('');
+        navigateToRoute(`/tenders/view/${createdId}/documents`, { tenderId: createdId });
+      }
+    } finally {
+      setSavingTender(false);
     }
   };
 
@@ -442,8 +450,10 @@ export const TenderListPage: React.FC = () => {
             <textarea className="textarea" rows={2} value={regSpecial} onChange={(e) => setRegSpecial(e.target.value)} placeholder="e.g., Requested EMD waiver or Single-Source OEM justification" />
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setRegisterOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Save Tender Record</button>
+            <button type="button" className="btn btn-secondary" disabled={savingTender} onClick={() => setRegisterOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={savingTender}>
+              {savingTender ? 'Saving Tender...' : 'Save Tender Record'}
+            </button>
           </div>
         </form>
       </Modal>

@@ -69,6 +69,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
     navigateToRoute,
     updateTenderMetadata,
     uploadTenderDocument,
+    uploadTenderDocumentsBatch,
     deleteTenderDocument,
     runSimulatedAnalysis,
     updateFindingReview,
@@ -116,6 +117,9 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
   const [uploadSize, setUploadSize] = useState('1.6 MB');
   const [uploadNotes, setUploadNotes] = useState('Updated technical annexure and commercial compliance schedule');
   const [uploadFileObj, setUploadFileObj] = useState<File | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadingBatch, setUploadingBatch] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [uploadTargetDocId, setUploadTargetDocId] = useState<string | undefined>(undefined);
 
   // Real backend extracted contents for View Document modal
@@ -214,21 +218,54 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
   const canEditReviews = canDo('review-pending', 'edit') || canDo('analysis-findings', 'edit');
   const canViewReport = canViewMenu('report-compliance');
 
+  const formatBytesLabel = (bytes: number): string => {
+    const kb = bytes / 1024;
+    return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+  };
+
+  const detectFormatFromName = (name: string): DocumentFormat => {
+    const ext = name.split('.').pop()?.toUpperCase();
+    if (ext === 'DOCX' || ext === 'DOC') return 'DOCX';
+    if (ext === 'XLSX' || ext === 'XLS') return 'XLSX';
+    return 'PDF';
+  };
+
   const handleSimulatedFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadFileObj(file);
-    setUploadFileName(file.name);
-    const ext = file.name.split('.').pop()?.toUpperCase();
-    if (ext === 'DOCX' || ext === 'DOC') setUploadFormat('DOCX');
-    else if (ext === 'XLSX' || ext === 'XLS') setUploadFormat('XLSX');
-    else setUploadFormat('PDF');
-    const kb = file.size / 1024;
-    setUploadSize(kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(kb))} KB`);
+    const picked = Array.from(e.target.files ?? []);
+    if (picked.length === 0) return;
+
+    if (uploadTargetDocId) {
+      const file = picked[0];
+      setUploadFileObj(file);
+      setUploadFileName(file.name);
+      setUploadFormat(detectFormatFromName(file.name));
+      setUploadSize(formatBytesLabel(file.size));
+    } else {
+      setUploadFiles((prev) => {
+        const seen = new Set(prev.map((f) => `${f.name}-${f.size}`));
+        const next = [...prev];
+        for (const f of picked) {
+          if (!seen.has(`${f.name}-${f.size}`)) {
+            next.push(f);
+            seen.add(`${f.name}-${f.size}`);
+          }
+        }
+        return next;
+      });
+      const first = picked[0];
+      setUploadFileObj(first);
+      setUploadFileName(first.name);
+      setUploadFormat(detectFormatFromName(first.name));
+      setUploadSize(formatBytesLabel(first.size));
+    }
+    e.target.value = '';
   };
 
   const openNewUploadModal = (targetDoc?: TenderDocument) => {
     setUploadFileObj(null);
+    setUploadFiles([]);
+    setUploadProgress(null);
+    setUploadingBatch(false);
     if (targetDoc) {
       setUploadTargetDocId(targetDoc.id);
       setUploadFileName(targetDoc.name);
@@ -238,7 +275,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       setUploadTargetDocId(undefined);
       setUploadFileName('GEL_Corrigendum_Addendum_Specs.pdf');
       setUploadFormat('PDF');
-      setUploadNotes('Updated technical annexure and commercial compliance schedule');
+      setUploadNotes('Initial tender package / technical annexure and commercial compliance schedule');
     }
     setUploadOpen(true);
   };
@@ -529,7 +566,7 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
             </div>
             {canUploadDocs && (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => openNewUploadModal()}>
-                <Upload size={14} /> Upload Document
+                <Upload size={14} /> Upload Document(s)
               </button>
             )}
           </div>
@@ -640,8 +677,8 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
                       No documents uploaded for this tender yet.
                       {canUploadDocs && (
                         <div style={{ marginTop: 10 }}>
-                          <button type="button" className="btn btn-primary btn-sm" onClick={() => setUploadOpen(true)}>
-                            <Upload size={14} /> Upload First Document
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => openNewUploadModal()}>
+                            <Upload size={14} /> Upload Tender Documents
                           </button>
                         </div>
                       )}
@@ -1118,68 +1155,183 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       {/* Upload Document / New Version Modal */}
       <Modal
         open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
-        title={uploadTargetDocId ? 'Upload New Document Version' : 'Upload Document'}
-        subtitle={`Tender: ${tender.referenceNo} (PDF, DOCX, XLSX -> Blob Storage -> Background Extraction)`}
+        onClose={() => {
+          if (!uploadingBatch) setUploadOpen(false);
+        }}
+        title={uploadTargetDocId ? 'Upload New Document Version' : 'Upload Tender Documents'}
+        subtitle={`Tender: ${tender.referenceNo} (Select single or multiple PDF, DOCX, XLSX files)`}
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
+            if (uploadingBatch) return;
+
+            if (!uploadTargetDocId && uploadFiles.length > 0) {
+              setUploadingBatch(true);
+              setUploadProgress({ done: 0, total: uploadFiles.length });
+              try {
+                const result = await uploadTenderDocumentsBatch(
+                  tender.id,
+                  uploadFiles,
+                  uploadNotes,
+                  (done, total) => setUploadProgress({ done, total }),
+                );
+                if (result.uploaded > 0) {
+                  setUploadOpen(false);
+                  setUploadFiles([]);
+                  setUploadFileObj(null);
+                  setUploadTargetDocId(undefined);
+                }
+              } finally {
+                setUploadingBatch(false);
+                setUploadProgress(null);
+              }
+              return;
+            }
+
             if (!uploadFileName.trim()) return;
-            const fileToSend =
-              uploadFileObj ??
-              new File(
-                [`%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n4 0 obj << /Length 64 >> stream\nBT /F1 12 Tf 72 720 Td (${tender.referenceNo} - ${uploadFileName.trim()}) Tj ET\nendstream endobj\nxref\n0 5\n0000000000 65535 f \ntrailer << /Size 5 /Root 1 0 R >>\nstartxref\n0\n%%EOF`],
+            setUploadingBatch(true);
+            try {
+              const fileToSend =
+                uploadFileObj ??
+                new File(
+                  [`%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n4 0 obj << /Length 64 >> stream\nBT /F1 12 Tf 72 720 Td (${tender.referenceNo} - ${uploadFileName.trim()}) Tj ET\nendstream endobj\nxref\n0 5\n0000000000 65535 f \ntrailer << /Size 5 /Root 1 0 R >>\nstartxref\n0\n%%EOF`],
+                  uploadFileName.trim(),
+                  { type: 'application/pdf' },
+                );
+              const ok = await uploadTenderDocument(
+                tender.id,
                 uploadFileName.trim(),
-                { type: 'application/pdf' },
+                uploadFormat,
+                uploadSize,
+                uploadNotes,
+                fileToSend,
+                uploadTargetDocId,
               );
-            const ok = uploadTenderDocument(
-              tender.id,
-              uploadFileName.trim(),
-              uploadFormat,
-              uploadSize,
-              uploadNotes,
-              fileToSend,
-              uploadTargetDocId,
-            );
-            if (ok) {
-              setUploadOpen(false);
-              setUploadFileObj(null);
-              setUploadTargetDocId(undefined);
+              if (ok) {
+                setUploadOpen(false);
+                setUploadFiles([]);
+                setUploadFileObj(null);
+                setUploadTargetDocId(undefined);
+              }
+            } finally {
+              setUploadingBatch(false);
+              setUploadProgress(null);
             }
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
         >
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Choose File from Computer (PDF, DOCX, XLSX)</label>
-            <input type="file" accept=".pdf,.docx,.doc,.xlsx,.xls" onChange={handleSimulatedFilePick} />
-            {uploadFileObj && (
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              {uploadTargetDocId
+                ? 'Choose Revised File from Computer (PDF, DOCX, XLSX)'
+                : 'Choose One or Multiple Files from Computer (PDF, DOCX, XLSX)'}
+            </label>
+            <input
+              type="file"
+              accept=".pdf,.docx,.doc,.xlsx,.xls"
+              multiple={!uploadTargetDocId}
+              disabled={uploadingBatch}
+              onChange={handleSimulatedFilePick}
+            />
+            {uploadTargetDocId && uploadFileObj && (
               <div style={{ fontSize: 12, color: 'var(--gel-green-dark)', marginTop: 4, fontWeight: 600 }}>
                 Ready to upload: {uploadFileObj.name} ({uploadSize})
               </div>
             )}
+            {!uploadTargetDocId && uploadFiles.length > 0 && (
+              <div style={{ marginTop: 8, border: '1px solid var(--border-color)', borderRadius: 8, background: 'var(--bg-hover)', padding: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--gel-blue-dark)' }}>
+                    {uploadFiles.length} {uploadFiles.length === 1 ? 'file' : 'files'} queued for upload
+                  </span>
+                  {!uploadingBatch && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setUploadFiles([])}
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 170, overflowY: 'auto' }}>
+                  {uploadFiles.map((f, idx) => (
+                    <div
+                      key={`${f.name}-${f.size}-${idx}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '6px 8px',
+                        background: '#FFFFFF',
+                        borderRadius: 6,
+                        border: '1px solid var(--border-color)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <ToneBadge tone={detectFormatFromName(f.name) === 'XLSX' ? 'green' : 'blue'}>
+                          {detectFormatFromName(f.name)}
+                        </ToneBadge>
+                        <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                        <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>{formatBytesLabel(f.size)}</span>
+                      </div>
+                      {!uploadingBatch && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setUploadFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          <div className="grid-2">
-            <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Document File Name</label>
-              <input className="input" value={uploadFileName} onChange={(e) => setUploadFileName(e.target.value)} required />
+          {(!uploadFiles.length || uploadTargetDocId) && (
+            <div className="grid-2">
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Document File Name</label>
+                <input className="input" value={uploadFileName} onChange={(e) => setUploadFileName(e.target.value)} required={Boolean(uploadTargetDocId || uploadFiles.length === 0)} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>File Format</label>
+                <select className="select" value={uploadFormat} onChange={(e) => setUploadFormat(e.target.value as DocumentFormat)}>
+                  <option value="PDF">PDF (.pdf)</option>
+                  <option value="DOCX">Word (.docx)</option>
+                  <option value="XLSX">Excel (.xlsx)</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>File Format</label>
-              <select className="select" value={uploadFormat} onChange={(e) => setUploadFormat(e.target.value as DocumentFormat)}>
-                <option value="PDF">PDF (.pdf)</option>
-                <option value="DOCX">Word (.docx)</option>
-                <option value="XLSX">Excel (.xlsx)</option>
-              </select>
-            </div>
-          </div>
+          )}
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Revision / Upload Notes</label>
-            <input className="input" value={uploadNotes} onChange={(e) => setUploadNotes(e.target.value)} />
+            <input className="input" value={uploadNotes} disabled={uploadingBatch} onChange={(e) => setUploadNotes(e.target.value)} />
           </div>
+          {uploadProgress && (
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--gel-blue-dark)' }}>
+              Uploading {uploadProgress.done} of {uploadProgress.total} documents...
+            </div>
+          )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setUploadOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary"><Upload size={14} /> {uploadTargetDocId ? 'Upload New Version' : 'Upload & Process'}</button>
+            <button type="button" className="btn btn-secondary" disabled={uploadingBatch} onClick={() => setUploadOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={uploadingBatch}>
+              {uploadingBatch ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
+              {uploadingBatch
+                ? uploadProgress
+                  ? `Uploading ${uploadProgress.done}/${uploadProgress.total}...`
+                  : 'Uploading...'
+                : uploadTargetDocId
+                  ? 'Upload New Version'
+                  : uploadFiles.length > 1
+                    ? `Upload & Process (${uploadFiles.length} Files)`
+                    : 'Upload & Process'}
+            </button>
           </div>
         </form>
       </Modal>

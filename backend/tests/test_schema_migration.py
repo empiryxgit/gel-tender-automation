@@ -317,3 +317,77 @@ def test_dynamic_login_superadmin_and_created_user() -> None:
         user_login = client.post('/api/v1/auth/login', json={'identifier': 'meera.patel@gujarat-energy.com', 'password': 'UserPass@2026'})
         assert user_login.status_code == 200
         assert user_login.json()['user']['id'] == 'usr-dyn-created'
+
+
+def test_saved_tender_multiple_document_upload() -> None:
+    with TestClient(app) as client:
+        sync_res = client.post(
+            '/api/v1/system/sync-rbac',
+            headers={'X-User-Id': 'usr-super'},
+            json={
+                'departments': [{'id': 'dept-multi', 'code': 'MUL', 'name': 'Multi Upload Dept', 'headName': 'H', 'active': True}],
+                'roles': [
+                    {
+                        'id': 'role-multi-po',
+                        'name': 'Multi PO',
+                        'permissions': [{'menuId': 'tender-list', 'actions': ['view', 'create', 'edit']}],
+                    }
+                ],
+                'users': [
+                    {
+                        'id': 'usr-super',
+                        'name': 'Super Administrator',
+                        'title': 'System Administrator',
+                        'email': 'superadmin@gujarat-energy.com',
+                        'employeeCode': 'GEL-0001',
+                        'departmentIds': ['dept-multi'],
+                        'roleIds': ['role-super-admin'],
+                        'status': 'active',
+                        'orgWideAccess': True,
+                    }
+                ],
+            },
+        )
+        assert sync_res.status_code == 200
+
+        reg_res = client.post(
+            '/api/v1/tenders',
+            headers={'X-User-Id': 'usr-super'},
+            json={
+                'referenceNo': 'GEL/MULTI/2026/001',
+                'title': 'Multi-Document Tender Upload Test',
+                'departmentId': 'dept-multi',
+                'category': 'Electrical & Substation',
+                'procurementCategory': 'Electrical & Substation',
+                'procurementType': 'Goods',
+                'procurementMethod': 'Open Competitive',
+                'estimatedValueCr': 18.5,
+                'submissionDeadline': '2026-12-30',
+                'assignedOfficer': 'Super Administrator',
+            },
+        )
+        assert reg_res.status_code in (200, 201), reg_res.text
+        tender_id = reg_res.json()['id']
+
+        files_to_upload = [
+            ('01_NIT_Notice.pdf', b'%PDF-1.4\nNIT Notice Content', 'application/pdf'),
+            ('02_Technical_Specs.pdf', b'%PDF-1.4\nTechnical Specs Content', 'application/pdf'),
+            ('03_BOQ_Schedule.pdf', b'%PDF-1.4\nBOQ Schedule Content', 'application/pdf'),
+        ]
+        uploaded_ids = set()
+        for fname, content, ctype in files_to_upload:
+            up_res = client.post(
+                f'/api/v1/tenders/{tender_id}/documents',
+                headers={'X-User-Id': 'usr-super'},
+                data={'notes': 'Batch tender package upload'},
+                files={'file': (fname, content, ctype)},
+            )
+            assert up_res.status_code in (200, 201), up_res.text
+            body = up_res.json()
+            assert body['documentId'] not in uploaded_ids
+            uploaded_ids.add(body['documentId'])
+
+        detail_res = client.get(f'/api/v1/tenders/{tender_id}', headers={'X-User-Id': 'usr-super'})
+        assert detail_res.status_code == 200
+        doc_names = {d['name'] for d in detail_res.json()['documents']}
+        assert {'01_NIT_Notice.pdf', '02_Technical_Specs.pdf', '03_BOQ_Schedule.pdf'}.issubset(doc_names)

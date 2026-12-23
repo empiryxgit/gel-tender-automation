@@ -437,7 +437,7 @@ interface AppStateContextValue {
     locationJurisdiction?: string;
     specialConditionsText?: string;
     assignedOfficer: string;
-  }) => boolean;
+  }) => Promise<string | null>;
   updateTenderMetadata: (tenderId: string, updates: Partial<Tender>) => boolean;
   deleteTenderRecord: (tenderId: string) => boolean;
   updateTenderClassification: (
@@ -500,7 +500,13 @@ interface AppStateContextValue {
     notes: string,
     fileObj?: File | null,
     docId?: string,
-  ) => boolean;
+  ) => Promise<boolean>;
+  uploadTenderDocumentsBatch: (
+    tenderId: string,
+    files: File[],
+    notes: string,
+    onProgress?: (done: number, total: number) => void,
+  ) => Promise<{ uploaded: number; failed: number }>;
   deleteTenderDocument: (tenderId: string, docId: string) => boolean;
   runSimulatedAnalysis: (
     tenderId: string,
@@ -1407,7 +1413,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // --- Workflow Actions ---
-  const registerExistingTender = (payload: {
+  const registerExistingTender = async (payload: {
     referenceNo: string;
     title: string;
     departmentId: string;
@@ -1421,8 +1427,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     locationJurisdiction?: string;
     specialConditionsText?: string;
     assignedOfficer: string;
-  }): boolean => {
-    if (!assertAction('tender-list', 'create', payload.departmentId)) return false;
+  }): Promise<string | null> => {
+    if (!assertAction('tender-list', 'create', payload.departmentId)) return null;
     const dept = departments.find((d) => d.id === payload.departmentId);
     const procCat = payload.procurementCategory || payload.category;
     const draftTender: Tender = {
@@ -1462,19 +1468,26 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       policyConflicts: conflicts,
       ruleReferences: mappings.filter((m) => m.applicabilityStatus === 'Applicable').map((m) => m.policyReference),
     };
+    if (backendOnline) {
+      try {
+        const saved = await registerTenderApi(effectiveUser.id, payload);
+        setTenders((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+        setSelectedTenderId(saved.id);
+        appendAudit(`Registered Existing Tender (${saved.referenceNo})`, saved.referenceNo, payload.departmentId, dept?.name ?? '', 'New Intake', 'Draft Intake');
+        notify(`Saved tender ${saved.referenceNo}. You can now upload multiple tender documents.`, 'success');
+        return saved.id;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to save tender';
+        notify(`Backend Error: ${msg}`, 'error');
+        return null;
+      }
+    }
+
     setTenders((prev) => [newTender, ...prev]);
     setSelectedTenderId(newTender.id);
     appendAudit(`Registered Existing Tender (${newTender.referenceNo})`, newTender.referenceNo, payload.departmentId, dept?.name ?? '', 'New Intake', 'Draft Intake');
     notify(`Registered existing tender ${newTender.referenceNo} (${mappings.filter((m) => m.applicabilityStatus === 'Applicable').length} applicable policies matched)`, 'success');
-    if (backendOnline) {
-      registerTenderApi(effectiveUser.id, payload)
-        .then((saved) => {
-          setTenders((prev) => [saved, ...prev.filter((item) => item.id !== newTender.id)]);
-          setSelectedTenderId(saved.id);
-        })
-        .catch((err) => notify(`Backend Error: ${err.message}`, 'error'));
-    }
-    return true;
+    return newTender.id;
   };
 
   const updateTenderMetadata = (tenderId: string, updates: Partial<Tender>): boolean => {
@@ -1889,7 +1902,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return true;
   };
 
-  const uploadTenderDocument = (
+  const uploadTenderDocument = async (
     tenderId: string,
     fileName: string,
     format: DocumentFormat,
@@ -1897,32 +1910,34 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     notes: string,
     fileObj?: File | null,
     docId?: string,
-  ): boolean => {
+  ): Promise<boolean> => {
     const tender = tenders.find((t) => t.id === tenderId);
     if (!tender) return false;
     if (!assertAction('tender-list', 'create', tender.departmentId)) return false;
     const dept = departments.find((d) => d.id === tender.departmentId);
 
     if (backendOnline && fileObj) {
-      uploadTenderDocumentApi(effectiveUser.id, tenderId, fileObj, notes, docId)
-        .then((res) => {
-          setTenders((prev) => prev.map((t) => (t.id === tenderId ? res.tender : t)));
-          appendAudit(
-            `Uploaded Tender Document (${fileName} ${res.version})`,
-            tender.referenceNo,
-            tender.departmentId,
-            dept?.name ?? '',
-            'Uploaded',
-            `${res.processingStatus} (${res.storageMode})`,
-          );
-          notify(`Uploaded ${fileName} (${res.version}) -> ${res.storageMode}. Extracting in background...`, 'info');
-        })
-        .catch((err) => {
-          notify(`Upload Failed: ${err.message}`, 'error');
-        });
-      return true;
+      try {
+        const res = await uploadTenderDocumentApi(effectiveUser.id, tenderId, fileObj, notes, docId);
+        setTenders((prev) => prev.map((t) => (t.id === tenderId ? res.tender : t)));
+        appendAudit(
+          `Uploaded Tender Document (${fileName} ${res.version})`,
+          tender.referenceNo,
+          tender.departmentId,
+          dept?.name ?? '',
+          'Uploaded',
+          `${res.processingStatus} (${res.storageMode})`,
+        );
+        notify(`Uploaded ${fileName} (${res.version}) -> ${res.storageMode}. Extracting in background...`, 'info');
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Upload failed';
+        notify(`Upload Failed (${fileName}): ${msg}`, 'error');
+        return false;
+      }
     }
 
+    const uidSuffix = Math.random().toString(36).slice(2, 6);
     setTenders((prev) =>
       prev.map((t) => {
         if (t.id !== tenderId) return t;
@@ -1945,7 +1960,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           };
         } else {
           updatedDocs.unshift({
-            id: `doc-${Date.now()}`,
+            id: `doc-${Date.now()}-${uidSuffix}`,
             name: fileName,
             format,
             size: sizeLabel,
@@ -1962,7 +1977,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           lastUpdated: nowLabel(),
           documents: updatedDocs,
           activityHistory: [
-            { id: `act-${Date.now()}`, timestamp: nowLabel(), actor: effectiveUser.name, action: 'Document Uploaded', detail: `Uploaded ${fileName} (${format}, ${sizeLabel})` },
+            { id: `act-${Date.now()}-${uidSuffix}`, timestamp: nowLabel(), actor: effectiveUser.name, action: 'Document Uploaded', detail: `Uploaded ${fileName} (${format}, ${sizeLabel})` },
             ...t.activityHistory,
           ],
         };
@@ -1971,6 +1986,40 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     appendAudit(`Uploaded Tender Document (${fileName})`, tender.referenceNo, tender.departmentId, dept?.name ?? '', tender.documentStatus, 'Complete');
     notify(`Uploaded ${fileName} to ${tender.referenceNo}`, 'success');
     return true;
+  };
+
+  const uploadTenderDocumentsBatch = async (
+    tenderId: string,
+    files: File[],
+    notes: string,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ uploaded: number; failed: number }> => {
+    const tender = tenders.find((t) => t.id === tenderId);
+    if (!tender || files.length === 0) return { uploaded: 0, failed: 0 };
+    if (!assertAction('tender-list', 'create', tender.departmentId)) return { uploaded: 0, failed: files.length };
+
+    let uploaded = 0;
+    let failed = 0;
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i];
+      const ext = f.name.split('.').pop()?.toUpperCase();
+      const format: DocumentFormat = ext === 'DOCX' || ext === 'DOC' ? 'DOCX' : ext === 'XLSX' || ext === 'XLS' ? 'XLSX' : 'PDF';
+      const kb = f.size / 1024;
+      const sizeLabel = kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+      const ok = await uploadTenderDocument(tenderId, f.name, format, sizeLabel, notes, f);
+      if (ok) uploaded += 1;
+      else failed += 1;
+      onProgress?.(i + 1, files.length);
+    }
+
+    if (files.length > 1) {
+      if (failed === 0) {
+        notify(`Batch upload complete: ${uploaded} documents queued for ${tender.referenceNo}.`, 'success');
+      } else {
+        notify(`Batch upload finished: ${uploaded} succeeded, ${failed} failed for ${tender.referenceNo}.`, 'warning');
+      }
+    }
+    return { uploaded, failed };
   };
 
   const deleteTenderDocument = (tenderId: string, docId: string): boolean => {
@@ -3412,6 +3461,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateTenderCondition,
         resolvePolicyConflict,
         uploadTenderDocument,
+        uploadTenderDocumentsBatch,
         deleteTenderDocument,
         runSimulatedAnalysis,
         updateFindingReview,

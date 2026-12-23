@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session, selectinload
@@ -408,7 +409,7 @@ async def upload_tender_document(
         next_num = len(existing_doc.versions) + 1
         version = f'v{next_num}.0'
     else:
-        target_doc_id = f'doc-{int(datetime.now(timezone.utc).timestamp() * 1000)}'
+        target_doc_id = f'doc-{int(datetime.now(timezone.utc).timestamp() * 1000)}-{uuid.uuid4().hex[:6]}'
         version = 'v1.0'
 
     blob_key = f'tenders/{tender_id}/{target_doc_id}/{version}/{filename}'
@@ -482,7 +483,7 @@ async def upload_tender_document(
     tender.document_status = 'Pending Supplements'
     db.add(
         TenderActivityModel(
-            event_id=f'act-{int(datetime.now(timezone.utc).timestamp() * 1000)}',
+            event_id=f'act-{int(datetime.now(timezone.utc).timestamp() * 1000)}-{uuid.uuid4().hex[:6]}',
             tender_id=tender_id,
             timestamp=now,
             actor=ctx.user.name,
@@ -649,7 +650,7 @@ def delete_tender_document(
     db.delete(doc)
     db.add(
         TenderActivityModel(
-            event_id=f'act-{int(datetime.now(timezone.utc).timestamp() * 1000)}',
+            event_id=f'act-{int(datetime.now(timezone.utc).timestamp() * 1000)}-{uuid.uuid4().hex[:6]}',
             tender_id=tender_id,
             timestamp=_now_label(),
             actor=ctx.user.name,
