@@ -241,3 +241,98 @@ def test_kb_approval_active_syncs_chunks_for_rag(db_session):
     )
     assert after.status == 'ok'
     assert any(s.ownerDocId == 'kb-7' and s.approvalStatus == 'Active' for s in after.retrievedSources)
+
+
+def test_cross_module_bidder_indexing_and_tender_highlighting(db_session):
+    from app.models import BidderDocumentModel, BidderSubmissionModel
+
+    embedder = DeterministicTestEmbedder()
+    bidder = db_session.query(BidderSubmissionModel).filter(BidderSubmissionModel.tender_id == 'tnd-373449').first()
+    assert bidder is not None
+
+    # Create a processed bidder extraction for Envelope-I + Envelope-II
+    bdoc1 = BidderDocumentModel(
+        id='bdoc-test-env1',
+        bidder_id=bidder.id,
+        tender_id='tnd-373449',
+        envelope_type='Envelope-I',
+        name='PrecisionFlow_Env1.pdf',
+        format='PDF',
+        size='42 KB',
+        size_bytes=42000,
+        uploaded_at='2026-12-23 12:00 IST',
+        uploaded_by='Pooja Nair',
+        pages=1,
+        processing_status='Processed',
+    )
+    bdoc2 = BidderDocumentModel(
+        id='bdoc-test-env2',
+        bidder_id=bidder.id,
+        tender_id='tnd-373449',
+        envelope_type='Envelope-II',
+        name='PrecisionFlow_BOQ.xlsx',
+        format='XLSX',
+        size='12 KB',
+        size_bytes=12000,
+        uploaded_at='2026-12-23 12:00 IST',
+        uploaded_by='Pooja Nair',
+        pages=1,
+        processing_status='Processed',
+    )
+    db_session.add_all([bdoc1, bdoc2])
+    db_session.add_all([
+        DocumentExtractionModel(
+            owner_type='bidder_doc',
+            owner_doc_id='bdoc-test-env1',
+            version='v1.0',
+            file_name='PrecisionFlow_Env1.pdf',
+            file_format='PDF',
+            status='Processed',
+            storage_mode='local',
+            extraction_mode='fallback',
+            page_count=1,
+            pages_json=[{
+                'pageNumber': 1,
+                'heading': 'BQC & EMD Submission',
+                'content': 'Precision Flow submitted Bank Guarantee EMD from SBI and MID Module B EN 1359 certificate with Legal Metrology approval.',
+            }],
+        ),
+        DocumentExtractionModel(
+            owner_type='bidder_doc',
+            owner_doc_id='bdoc-test-env2',
+            version='v1.0',
+            file_name='PrecisionFlow_BOQ.xlsx',
+            file_format='XLSX',
+            status='Processed',
+            storage_mode='local',
+            extraction_mode='fallback',
+            page_count=1,
+            pages_json=[{
+                'pageNumber': 1,
+                'heading': 'Financial BOQ Price',
+                'content': 'Quoted Bank Guarantee EMD total price INR 14,50,000 for G6 G10 G16 G25 MID Module B meters.',
+            }],
+        ),
+    ])
+    db_session.commit()
+
+    idx_env1 = index_document_into_pgvector(db_session, owner_type='bidder_doc', owner_doc_id='bdoc-test-env1', embedder=embedder)
+    idx_env2 = index_document_into_pgvector(db_session, owner_type='bidder_doc', owner_doc_id='bdoc-test-env2', embedder=embedder)
+    assert idx_env1['chunksStored'] == 1
+    assert idx_env2['chunksStored'] == 1
+
+    # Query WITHOUT specifying tenderId; must pull bidder_doc + highlight tender 373449,
+    # while masking Envelope-II financial BOQ for Pooja (who lacks Envelope-II financial approval)
+    ctx_pooja = build_user_context(db_session, 'usr-po-elec')
+    res = execute_rag_chat(
+        db_session,
+        ctx_pooja,
+        RagChatRequest(query='Which bidder submitted SBI Bank Guarantee EMD and MID Module B certificate?'),
+        embedder=embedder,
+        chat_backend=DeterministicTestChat(),
+        bypass_credential_gate_for_test=True,
+    )
+    assert res.status == 'ok'
+    assert any(s.ownerType == 'bidder_doc' and s.ownerDocId == 'bdoc-test-env1' for s in res.retrievedSources)
+    assert all(s.ownerDocId != 'bdoc-test-env2' for s in res.retrievedSources)
+    assert any(t.tenderId == 'tnd-373449' for t in res.referencedTenders)

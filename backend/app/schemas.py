@@ -224,6 +224,18 @@ class RetrievedSourceItem(BaseModel):
     similarityScore: float
     excerpt: str
     wasSanitized: bool = False
+    tenderId: str | None = None
+    tenderRef: str = ''
+    tenderTitle: str = ''
+    bidderName: str = ''
+    sourceCategory: str = 'Knowledge Library'
+
+
+class ReferencedTenderItem(BaseModel):
+    tenderId: str
+    tenderRef: str
+    tenderTitle: str
+    departmentName: str = ''
 
 
 class GuardrailReport(BaseModel):
@@ -251,6 +263,7 @@ class RagChatResponse(BaseModel):
     sessionId: str | None = None
     citations: list[dict[str, Any]] = Field(default_factory=list)
     retrievedSources: list[RetrievedSourceItem] = Field(default_factory=list)
+    referencedTenders: list[ReferencedTenderItem] = Field(default_factory=list)
     guardrails: GuardrailReport
     latency: LatencyMetrics
     missingCredentials: list[str] = Field(default_factory=list)

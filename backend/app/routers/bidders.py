@@ -2,9 +2,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import get_settings
 from app.core.security import (
     UserContext,
     can_perform,
@@ -12,7 +13,7 @@ from app.core.security import (
     record_security_or_workflow_audit,
     require_permission,
 )
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.models import (
     BidderCriterionModel,
     BidderDocumentModel,
@@ -167,8 +168,21 @@ def list_scoped_bidders(
     return {'items': [_serialize_bidder(b) for b in rows], 'total': len(rows)}
 
 
+def _index_bidder_doc_bg(doc_id: str) -> None:
+    from app.services.rag_service import index_document_into_pgvector
+
+    db = SessionLocal()
+    try:
+        index_document_into_pgvector(db, owner_type='bidder_doc', owner_doc_id=doc_id, version='v1.0')
+    except Exception:
+        pass
+    finally:
+        db.close()
+
+
 @router.post('/upload', status_code=status.HTTP_201_CREATED)
 async def upload_bidder_submission(
+    background_tasks: BackgroundTasks,
     tender_id: str = Form(...),
     bidder_name: str = Form(...),
     envelope_type: str = Form('Envelope-I'),
@@ -315,6 +329,9 @@ async def upload_bidder_submission(
         category='workflow',
     )
     db.commit()
+
+    if get_settings().rag_integration_ready:
+        background_tasks.add_task(_index_bidder_doc_bg, doc_id)
 
     refreshed = (
         db.query(BidderSubmissionModel)

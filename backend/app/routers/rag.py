@@ -5,7 +5,7 @@ from app.core.security import UserContext, get_current_user_ctx, require_permiss
 from app.database import get_db
 from app.models import ChatSessionModel, DocumentChunkModel
 from app.schemas import ApiActionResult, RagChatRequest, RagChatResponse
-from app.services.rag_service import execute_rag_chat, index_document_into_pgvector
+from app.services.rag_service import backfill_unindexed_documents, execute_rag_chat, index_document_into_pgvector
 
 router = APIRouter(prefix='/api/v1/rag', tags=['RAG, pgvector & Urja Samvaad'])
 
@@ -25,6 +25,15 @@ def index_document_endpoint(
         owner_doc_id=owner_doc_id,
         version=version,
     )
+
+
+@router.post('/backfill')
+def backfill_rag_index(
+    ctx: UserContext = Depends(get_current_user_ctx),
+    db: Session = Depends(get_db),
+):
+    require_permission(db, ctx, 'ai-chat', 'create', resource_ref='RAG-BACKFILL')
+    return backfill_unindexed_documents(db)
 
 
 @router.post('/chat', response_model=RagChatResponse)

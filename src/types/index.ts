@@ -639,6 +639,18 @@ export interface RetrievedSourceItem {
   similarityScore: number;
   excerpt: string;
   wasSanitized?: boolean;
+  tenderId?: string | null;
+  tenderRef?: string;
+  tenderTitle?: string;
+  bidderName?: string;
+  sourceCategory?: string;
+}
+
+export interface ReferencedTenderItem {
+  tenderId: string;
+  tenderRef: string;
+  tenderTitle: string;
+  departmentName?: string;
 }
 
 export interface GuardrailReport {
@@ -666,6 +678,7 @@ export interface RagChatResponse {
   sessionId?: string | null;
   citations: ChatCitation[];
   retrievedSources: RetrievedSourceItem[];
+  referencedTenders?: ReferencedTenderItem[];
   guardrails: GuardrailReport;
   latency: LatencyMetrics;
   missingCredentials: string[];
@@ -678,6 +691,7 @@ export interface ChatMessage {
   text: string;
   citations?: ChatCitation[];
   retrievedSources?: RetrievedSourceItem[];
+  referencedTenders?: ReferencedTenderItem[];
   confidenceScore?: number | null;
   guardrailFlags?: string[];
   latency?: LatencyMetrics | null;

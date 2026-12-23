@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import threading
 import time
 from typing import Any
 
@@ -45,6 +46,20 @@ async def lifespan(_app: FastAPI):
         seed_database(db)
     finally:
         db.close()
+
+    if get_settings().rag_integration_ready:
+        def _run_startup_backfill() -> None:
+            from app.services.rag_service import backfill_unindexed_documents
+
+            bg_db = SessionLocal()
+            try:
+                backfill_unindexed_documents(bg_db)
+            except Exception as exc:
+                logger.warning(f'Background document indexing backfill skipped: {exc}')
+            finally:
+                bg_db.close()
+
+        threading.Thread(target=_run_startup_backfill, daemon=True).start()
     yield
 
 
