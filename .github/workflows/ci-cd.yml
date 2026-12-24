@@ -240,7 +240,7 @@ jobs:
               --name "gel-apps-${{ github.run_number }}-${attempt}" \
               --template-file "${{ env.BICEP_FILE }}" \
               --parameters @/tmp/bicep-deploy.json \
-              --query "{frontend:properties.outputs.frontendFqdn.value,grafana:properties.outputs.grafanaFqdn.value}" -o json); then
+              --query "{frontend:properties.outputs.frontendFqdn.value,grafana:properties.outputs.grafanaFqdn.value,prometheus:properties.outputs.prometheusInternalFqdn.value}" -o json); then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -254,19 +254,23 @@ jobs:
           rm -f /tmp/bicep-deploy.json
           FRONTEND_FQDN=$(echo "$DEPLOY_OUT" | jq -r '.frontend')
           GRAFANA_FQDN=$(echo "$DEPLOY_OUT" | jq -r '.grafana')
+          PROMETHEUS_FQDN=$(echo "$DEPLOY_OUT" | jq -r '.prometheus')
           echo "FRONTEND_FQDN=$FRONTEND_FQDN" >> "$GITHUB_ENV"
           echo "GRAFANA_FQDN=$GRAFANA_FQDN" >> "$GITHUB_ENV"
+          echo "PROMETHEUS_FQDN=$PROMETHEUS_FQDN" >> "$GITHUB_ENV"
 
       - name: Post-Deploy Live Health Verification
         run: |
           echo "Deployed App URL: https://${{ env.FRONTEND_FQDN }}"
           echo "Deployed Grafana URL: https://${{ env.GRAFANA_FQDN }}"
+          echo "Deployed Prometheus URL: https://${{ env.PROMETHEUS_FQDN }}"
           for i in $(seq 1 18); do
             if curl -fsS "https://${{ env.FRONTEND_FQDN }}/healthz" \
               && curl -fsS "https://${{ env.FRONTEND_FQDN }}/api/v1/health/ready" \
               && curl -fsS "https://${{ env.FRONTEND_FQDN }}/api/openapi.json" | grep -q '"/api/v1/auth/login"'; then
               echo "Health and login API verification passed."
               curl -fsS "https://${{ env.GRAFANA_FQDN }}/api/health" && echo "Grafana health check passed." || true
+              curl -fsS "https://${{ env.PROMETHEUS_FQDN }}/-/ready" && echo "Prometheus readiness check passed." || true
               exit 0
             fi
             echo "Waiting for Container Apps revision rollout ($i/18)..."

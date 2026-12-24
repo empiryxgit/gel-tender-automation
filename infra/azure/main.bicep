@@ -40,8 +40,8 @@ param deployContainerApps bool = true
 @description('Grafana admin password (stored in Key Vault; override via GRAFANA_ADMIN_PASSWORD secret if desired)')
 param grafanaAdminPassword string = 'GelOps@2026!'
 
-@description('Expose Prometheus UI externally (false keeps Prometheus internal-only and queried via Grafana)')
-param exposePrometheusExternally bool = false
+@description('Expose Prometheus UI externally (true allows direct browser access; set false for internal-only)')
+param exposePrometheusExternally bool = true
 
 // Fixed deterministic Azure resource names:
 // Re-running `az deployment group create` updates these existing resources rather than recreating them.
