@@ -6,14 +6,13 @@ import {
   EyeOff,
   Lock,
   Mail,
-  RotateCcw,
 } from 'lucide-react';
 import { useAppState } from '../../context/AppStateContext';
 import { GelLogo } from '../ui/Badges';
 import { ComplianceHeroVector } from '../ui/ComplianceHeroVector';
 
 export const LoginPage: React.FC = () => {
-  const { authenticateUser, resetDemoData, notify } = useAppState();
+  const { authenticateUser, notify } = useAppState();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -187,7 +186,7 @@ export const LoginPage: React.FC = () => {
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-start', alignItems: 'center' }}>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -197,20 +196,6 @@ export const LoginPage: React.FC = () => {
                 />
                 Keep me signed in
               </label>
-
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  resetDemoData();
-                  setIdentifier('');
-                  setPassword('');
-                  setLoginError(null);
-                }}
-                title="Restore default prototype data"
-              >
-                <RotateCcw size={13} /> Reset Demo
-              </button>
             </div>
 
             <button

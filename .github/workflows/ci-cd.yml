@@ -177,26 +177,50 @@ jobs:
             ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-frontend:${{ github.sha }}
             ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-frontend:latest
 
+      - name: Build & Push Prometheus Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./monitoring
+          file: ./monitoring/Dockerfile.prometheus
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-prometheus:${{ github.sha }}
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-prometheus:latest
+
+      - name: Build & Push Grafana Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./monitoring
+          file: ./monitoring/Dockerfile.grafana
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-grafana:${{ github.sha }}
+            ${{ env.ACR_NAME }}.azurecr.io/gel-compliance-grafana:latest
+
       - name: Deploy / Update Azure Container Apps via Bicep
         env:
           NEON_DB_URL: ${{ secrets.NEON_DATABASE_URL }}
           ENTRA_APP_CLIENT_ID: ${{ secrets.AZURE_ENTRA_CLIENT_ID }}
+          GRAFANA_ADMIN_PWD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: |
           jq -n \
             --arg dbUrl "$NEON_DB_URL" \
             --arg entraClientId "$ENTRA_APP_CLIENT_ID" \
             --arg openAiLoc "${{ env.AZURE_OPENAI_LOCATION }}" \
             --arg imageTag "${{ github.sha }}" \
+            --arg grafanaPwd "$GRAFANA_ADMIN_PWD" \
             '{
               "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
               "contentVersion": "1.0.0.0",
-              "parameters": {
-                "deployContainerApps": { "value": true },
-                "openAiLocation": { "value": $openAiLoc },
-                "imageTag": { "value": $imageTag },
-                "databaseUrl": { "value": $dbUrl },
-                "entraClientId": { "value": $entraClientId }
-              }
+              "parameters": (
+                {
+                  "deployContainerApps": { "value": true },
+                  "openAiLocation": { "value": $openAiLoc },
+                  "imageTag": { "value": $imageTag },
+                  "databaseUrl": { "value": $dbUrl },
+                  "entraClientId": { "value": $entraClientId }
+                } + (if ($grafanaPwd | length) > 0 then { "grafanaAdminPassword": { "value": $grafanaPwd } } else {} end)
+              )
             }' > /tmp/bicep-deploy.json
 
           AOAI_NAME="aoai-gel-prod-gelrag01"
@@ -209,14 +233,14 @@ jobs:
             sleep 10
           done
 
-          FRONTEND_FQDN=""
+          DEPLOY_OUT=""
           for attempt in 1 2 3; do
-            if FRONTEND_FQDN=$(az deployment group create \
+            if DEPLOY_OUT=$(az deployment group create \
               --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
               --name "gel-apps-${{ github.run_number }}-${attempt}" \
               --template-file "${{ env.BICEP_FILE }}" \
               --parameters @/tmp/bicep-deploy.json \
-              --query "properties.outputs.frontendFqdn.value" -o tsv); then
+              --query "{frontend:properties.outputs.frontendFqdn.value,grafana:properties.outputs.grafanaFqdn.value}" -o json); then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -228,16 +252,21 @@ jobs:
           done
 
           rm -f /tmp/bicep-deploy.json
+          FRONTEND_FQDN=$(echo "$DEPLOY_OUT" | jq -r '.frontend')
+          GRAFANA_FQDN=$(echo "$DEPLOY_OUT" | jq -r '.grafana')
           echo "FRONTEND_FQDN=$FRONTEND_FQDN" >> "$GITHUB_ENV"
+          echo "GRAFANA_FQDN=$GRAFANA_FQDN" >> "$GITHUB_ENV"
 
       - name: Post-Deploy Live Health Verification
         run: |
-          echo "Deployed URL: https://${{ env.FRONTEND_FQDN }}"
+          echo "Deployed App URL: https://${{ env.FRONTEND_FQDN }}"
+          echo "Deployed Grafana URL: https://${{ env.GRAFANA_FQDN }}"
           for i in $(seq 1 18); do
             if curl -fsS "https://${{ env.FRONTEND_FQDN }}/healthz" \
               && curl -fsS "https://${{ env.FRONTEND_FQDN }}/api/v1/health/ready" \
               && curl -fsS "https://${{ env.FRONTEND_FQDN }}/api/openapi.json" | grep -q '"/api/v1/auth/login"'; then
               echo "Health and login API verification passed."
+              curl -fsS "https://${{ env.GRAFANA_FQDN }}/api/health" && echo "Grafana health check passed." || true
               exit 0
             fi
             echo "Waiting for Container Apps revision rollout ($i/18)..."

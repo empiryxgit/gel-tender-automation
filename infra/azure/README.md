@@ -71,3 +71,11 @@ Endpoints:
 - Prometheus UI & Alerts: `http://localhost:9090`
 - Grafana Dashboards (`gel_ops`): `http://localhost:3000`
 - Loki Logs API: `http://localhost:3100/ready`
+
+## 6. Azure Container Apps Observability (`ca-gel-prometheus-prod` + `ca-gel-grafana-prod`)
+
+Prometheus and Grafana are deployed as Container Apps inside `cae-gel-prod-gelrag01` without paid Azure Managed Grafana/Prometheus add-ons:
+- `ca-gel-prometheus-prod` (internal ingress on port `9090`) scrapes `http://ca-gel-backend-prod/metrics` and `http://ca-gel-worker-prod/metrics` using [prometheus.azure.yml](../../monitoring/prometheus/prometheus.azure.yml) and [alerts.yml](../../monitoring/prometheus/alerts.yml).
+- `ca-gel-grafana-prod` (external HTTPS ingress on port `3000`, `grafanaFqdn` Bicep output) connects internally to `http://ca-gel-prometheus-prod` and pre-loads the **Gujarat Energy — Tender Compliance Assistant Operations & AI Observability** dashboard plus Prometheus Explore.
+- Grafana credentials: username `gel_ops`, password stored in Key Vault `kv-gel-prod-gelrag01` secret `grafana-admin-password` (override via optional GitHub secret `GRAFANA_ADMIN_PASSWORD`).
+- Container stdout JSON logs remain searchable in Azure Log Analytics Workspace `law-gel-prod-gelrag01`.

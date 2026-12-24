@@ -1,0 +1,8 @@
+FROM prom/prometheus:v2.54.1
+
+COPY --chmod=644 prometheus/prometheus.azure.yml /etc/prometheus/prometheus.yml
+COPY --chmod=644 prometheus/alerts.yml /etc/prometheus/alerts.yml
+
+EXPOSE 9090
+
+CMD ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=15d", "--web.enable-lifecycle"]

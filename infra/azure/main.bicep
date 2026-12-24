@@ -36,6 +36,13 @@ param imageTag string = 'v2.0.0'
 @description('Deploy Container Apps (set false on initial bootstrap before ACR images are pushed, then true)')
 param deployContainerApps bool = true
 
+@secure()
+@description('Grafana admin password (stored in Key Vault; override via GRAFANA_ADMIN_PASSWORD secret if desired)')
+param grafanaAdminPassword string = 'GelOps@2026!'
+
+@description('Expose Prometheus UI externally (false keeps Prometheus internal-only and queried via Grafana)')
+param exposePrometheusExternally bool = false
+
 // Fixed deterministic Azure resource names:
 // Re-running `az deployment group create` updates these existing resources rather than recreating them.
 var rawStorageName = toLower('st${environment}${suffix}')
@@ -50,6 +57,8 @@ var caeName = 'cae-gel-${environment}-${suffix}'
 var backendAppName = 'ca-gel-backend-${environment}'
 var workerAppName = 'ca-gel-worker-${environment}'
 var frontendAppName = 'ca-gel-frontend-${environment}'
+var prometheusAppName = 'ca-gel-prometheus-${environment}'
+var grafanaAppName = 'ca-gel-grafana-${environment}'
 
 // Built-in Azure RBAC Role Definition IDs
 var keyVaultSecretsUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
@@ -231,6 +240,14 @@ resource secretAoaiKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   }
 }
 
+resource secretGrafanaPassword 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'grafana-admin-password'
+  properties: {
+    value: grafanaAdminPassword
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 6. Declarative RBAC Assignments (Key Vault Secrets User + AcrPull)
 // ---------------------------------------------------------------------------
@@ -405,6 +422,11 @@ resource workerApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContaine
   properties: {
     managedEnvironmentId: cae.id
     configuration: {
+      ingress: {
+        external: false
+        targetPort: 8001
+        allowInsecure: true
+      }
       registries: [
         {
           server: acr.properties.loginServer
@@ -455,6 +477,16 @@ resource workerApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContaine
             { name: 'AZURE_OPENAI_API_KEY', secretRef: 'aoai-key' }
             { name: 'AZURE_OPENAI_CHAT_DEPLOYMENT', value: azureOpenAiChatDeployment }
             { name: 'AZURE_OPENAI_EMBEDDING_DEPLOYMENT', value: azureOpenAiEmbeddingDeployment }
+          ]
+          probes: [
+            {
+              type: 'Liveness'
+              httpGet: { path: '/health', port: 8001 }
+              initialDelaySeconds: 10
+              periodSeconds: 30
+              timeoutSeconds: 5
+              failureThreshold: 3
+            }
           ]
         }
       ]
@@ -522,7 +554,157 @@ resource frontendApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContai
   }
 }
 
+// ---------------------------------------------------------------------------
+// 8. Observability Stack Inside Container Apps Environment (Prometheus + Grafana)
+// ---------------------------------------------------------------------------
+resource prometheusApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContainerApps) {
+  name: prometheusAppName
+  location: location
+  dependsOn: [
+    acrPullRole
+    backendApp
+    workerApp
+  ]
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${appIdentity.id}': {}
+    }
+  }
+  properties: {
+    managedEnvironmentId: cae.id
+    configuration: {
+      ingress: {
+        external: exposePrometheusExternally
+        targetPort: 9090
+        allowInsecure: true
+      }
+      registries: [
+        {
+          server: acr.properties.loginServer
+          identity: appIdentity.id
+        }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'gel-prometheus'
+          image: '${acr.properties.loginServer}/gel-compliance-prometheus:${imageTag}'
+          resources: {
+            cpu: json('0.5')
+            memory: '1Gi'
+          }
+          probes: [
+            {
+              type: 'Liveness'
+              httpGet: { path: '/-/healthy', port: 9090 }
+              initialDelaySeconds: 10
+              periodSeconds: 30
+              timeoutSeconds: 5
+              failureThreshold: 3
+            }
+            {
+              type: 'Readiness'
+              httpGet: { path: '/-/ready', port: 9090 }
+              initialDelaySeconds: 5
+              periodSeconds: 15
+              timeoutSeconds: 5
+              failureThreshold: 4
+            }
+          ]
+        }
+      ]
+      scale: {
+        minReplicas: 1
+        maxReplicas: 1
+      }
+    }
+  }
+}
+
+resource grafanaApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContainerApps) {
+  name: grafanaAppName
+  location: location
+  dependsOn: [
+    kvSecretsUserRole
+    acrPullRole
+    prometheusApp
+  ]
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${appIdentity.id}': {}
+    }
+  }
+  properties: {
+    managedEnvironmentId: cae.id
+    configuration: {
+      ingress: {
+        external: true
+        targetPort: 3000
+      }
+      registries: [
+        {
+          server: acr.properties.loginServer
+          identity: appIdentity.id
+        }
+      ]
+      secrets: [
+        {
+          name: 'grafana-admin-password'
+          keyVaultUrl: secretGrafanaPassword.properties.secretUri
+          identity: appIdentity.id
+        }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'gel-grafana'
+          image: '${acr.properties.loginServer}/gel-compliance-grafana:${imageTag}'
+          resources: {
+            cpu: json('0.5')
+            memory: '1Gi'
+          }
+          env: [
+            { name: 'GF_SECURITY_ADMIN_USER', value: 'gel_ops' }
+            { name: 'GF_SECURITY_ADMIN_PASSWORD', secretRef: 'grafana-admin-password' }
+            { name: 'GF_USERS_ALLOW_SIGN_UP', value: 'false' }
+            { name: 'GF_SERVER_ROOT_URL', value: 'https://${grafanaAppName}.${cae.properties.defaultDomain}' }
+            { name: 'PROMETHEUS_URL', value: 'http://${prometheusAppName}' }
+          ]
+          probes: [
+            {
+              type: 'Liveness'
+              httpGet: { path: '/api/health', port: 3000 }
+              initialDelaySeconds: 15
+              periodSeconds: 30
+              timeoutSeconds: 5
+              failureThreshold: 3
+            }
+            {
+              type: 'Readiness'
+              httpGet: { path: '/api/health', port: 3000 }
+              initialDelaySeconds: 10
+              periodSeconds: 15
+              timeoutSeconds: 5
+              failureThreshold: 4
+            }
+          ]
+        }
+      ]
+      scale: {
+        minReplicas: 1
+        maxReplicas: 1
+      }
+    }
+  }
+}
+
 output frontendFqdn string = deployContainerApps ? (frontendApp.?properties.?configuration.?ingress.?fqdn ?? '') : ''
+output grafanaFqdn string = deployContainerApps ? (grafanaApp.?properties.?configuration.?ingress.?fqdn ?? '') : ''
+output prometheusInternalFqdn string = deployContainerApps ? (prometheusApp.?properties.?configuration.?ingress.?fqdn ?? '') : ''
 output acrLoginServer string = acr.properties.loginServer
 output keyVaultUri string = keyVault.properties.vaultUri
 output storageAccountName string = storageAccount.name
