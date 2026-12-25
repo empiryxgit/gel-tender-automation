@@ -1175,7 +1175,7 @@ export const DocumentFormatViewer: React.FC<DocumentFormatViewerProps> = ({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid var(--border-color)' }}>
                     <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--gel-blue-dark)' }}>
-                      {authorityLabel} · Page {pg.pageNumber}: {pg.heading}
+                      {authorityLabel} · Page {pg.pageNumber}: {(pg.heading || '').replace(/^Azure DI\s+/i, '')}
                     </span>
                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{versionLabel}</span>
                   </div>
@@ -1191,7 +1191,9 @@ export const DocumentFormatViewer: React.FC<DocumentFormatViewerProps> = ({
                     .filter((t) => t.pageNumber === pg.pageNumber || (t.pageNumber == null && pg.pageNumber === pages[0]?.pageNumber))
                     .map((tbl) => (
                       <div key={tbl.tableIndex} style={{ marginTop: 14, border: '1px solid var(--border-color)', borderRadius: 6, overflow: 'hidden' }}>
-                        <div style={{ padding: '6px 10px', background: 'var(--bg-subtle)', fontWeight: 700, fontSize: 12 }}>{tbl.title}</div>
+                        <div style={{ padding: '6px 10px', background: 'var(--bg-subtle)', fontWeight: 700, fontSize: 12 }}>
+                          {(tbl.title || '').replace(/^Azure DI\s+/i, '')}
+                        </div>
                         <div className="table-wrap">
                           <table className="data-table table-compact">
                             <thead>

@@ -616,10 +616,20 @@ def download_tender_document(
     if target_blob_key:
         try:
             raw = blob_storage_service.read_bytes(target_blob_key)
+            fmt = (doc.format or '').upper()
+            media = (
+                'application/pdf'
+                if fmt == 'PDF'
+                else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                if fmt == 'DOCX'
+                else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                if fmt == 'XLSX'
+                else 'application/octet-stream'
+            )
             return Response(
                 content=raw,
-                media_type='application/octet-stream',
-                headers={'Content-Disposition': f'attachment; filename="{doc.name}"'},
+                media_type=media,
+                headers={'Content-Disposition': f'inline; filename="{doc.name}"'},
             )
         except FileNotFoundError:
             pass

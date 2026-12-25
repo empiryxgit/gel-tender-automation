@@ -708,7 +708,7 @@ export const AiAssistant: React.FC = () => {
                               gap: 5,
                             }}
                           >
-                            <span>{cit.docName} · {cit.section}</span>
+                            <span>{cit.docName} · {(cit.section || '').replace(/^Azure DI\s+/i, '')}</span>
                             {cit.page ? (
                               <span
                                 style={{
@@ -777,7 +777,7 @@ export const AiAssistant: React.FC = () => {
                               </div>
                             </div>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                              {src.sectionHeading} · {src.departmentName}
+                              {(src.sectionHeading || '').replace(/^Azure DI\s+/i, '')} · {src.departmentName}
                             </div>
                             <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--text-primary)' }}>{src.excerpt}</div>
                           </div>

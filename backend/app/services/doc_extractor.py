@@ -81,7 +81,7 @@ def _extract_with_azure_document_intelligence(data: bytes, file_name: str, file_
             content = ' '.join(getattr(w, 'content', '') for w in page.words)
         pages_out.append({
             'pageNumber': page_num,
-            'heading': f'Azure DI Page {page_num} ({file_name})',
+            'heading': f'Page {page_num} ({file_name})',
             'content': content or '[Empty page]',
             'isScannedFallback': False,
         })
@@ -89,7 +89,7 @@ def _extract_with_azure_document_intelligence(data: bytes, file_name: str, file_
     if not pages_out and getattr(result, 'content', None):
         pages_out.append({
             'pageNumber': 1,
-            'heading': f'Azure DI Extracted Content ({file_name})',
+            'heading': f'Extracted Content ({file_name})',
             'content': result.content,
             'isScannedFallback': False,
         })
@@ -107,7 +107,7 @@ def _extract_with_azure_document_intelligence(data: bytes, file_name: str, file_
         tables_out.append({
             'tableIndex': idx,
             'pageNumber': page_num,
-            'title': f'Azure DI Table {idx}' + (f' (Page {page_num})' if page_num else ''),
+            'title': f'Table {idx}' + (f' (Page {page_num})' if page_num else ''),
             'headers': headers,
             'rows': rows,
         })
@@ -155,11 +155,10 @@ def _extract_fallback_local(data: bytes, file_name: str, file_format: str) -> Ex
                 if is_scanned:
                     ocr_needed = True
                     content = (
-                        f'[SCANNED / IMAGE-ONLY PAGE {i} DETECTED] Zero selectable text found via local PDF parser. '
-                        'Real scanned PDF OCR requires Azure AI Document Intelligence credentials '
-                        '(AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT & AZURE_DOCUMENT_INTELLIGENCE_KEY).'
+                        f'[SCANNED / IMAGE-ONLY PAGE {i} DETECTED] Zero selectable text found via standard parser; '
+                        'document OCR processing required.'
                     )
-                    heading = f'Page {i} — Scanned Page (Azure OCR Required)'
+                    heading = f'Page {i} — Scanned Image Page'
                 else:
                     heading = lines[0][:90] if lines else f'Page {i} ({file_name})'
                     content = '\n'.join(lines)

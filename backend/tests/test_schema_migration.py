@@ -395,3 +395,73 @@ def test_saved_tender_multiple_document_upload() -> None:
         assert detail_res.status_code == 200
         doc_names = {d['name'] for d in detail_res.json()['documents']}
         assert {'01_NIT_Notice.pdf', '02_Technical_Specs.pdf', '03_BOQ_Schedule.pdf'}.issubset(doc_names)
+
+
+def test_seed_cleans_legacy_azure_di_and_author_strings() -> None:
+    from app.database import SessionLocal
+    from app.models import DocumentChunkModel, DocumentExtractionModel, KnowledgeDocumentModel
+    from app.seed import seed_database
+
+    db = SessionLocal()
+    try:
+        kb = KnowledgeDocumentModel(
+            id='kb-legacy-clean',
+            name='Legacy Policy Azure DI Clean Test',
+            doc_type='Global Procurement Policies',
+            policy_category='Global Procurement Policies',
+            issuing_authority='GEL',
+            jurisdiction='Gujarat State',
+            department='All Departments',
+            rule_reference='GEL-LEGACY-CLEAN-01',
+            effective_date='2026-01-01',
+            expiry_date='2028-01-01',
+            version='v1.0',
+            approval_status='Approved',
+            owner='Rajeshwar Mehta',
+            uploaded_by='Rajeshwar Mehta',
+            last_updated='2026-12-22',
+            file_name='legacy.pdf',
+            file_format='PDF',
+            sample_pages_json=[{'pageNumber': 1, 'heading': 'Azure DI Page 1 (legacy.pdf)', 'content': 'Body'}],
+        )
+        ext = DocumentExtractionModel(
+            owner_type='kb_doc',
+            owner_doc_id='kb-legacy-clean',
+            version='v1.0',
+            file_name='legacy.pdf',
+            file_format='PDF',
+            status='Processed',
+            storage_mode='azure_blob',
+            extraction_mode='azure_document_intelligence',
+            pages_json=[{'pageNumber': 2, 'heading': 'Azure DI Page 2 (legacy.pdf)', 'content': 'Body'}],
+            tables_json=[{'tableIndex': 1, 'pageNumber': 2, 'title': 'Azure DI Table 1 (Page 2)', 'headers': ['A'], 'rows': [['1']]}],
+        )
+        chunk = DocumentChunkModel(
+            id='kb-legacy-clean:v1.0:0',
+            owner_type='kb_doc',
+            owner_doc_id='kb-legacy-clean',
+            document_name='Legacy Policy',
+            version='v1.0',
+            department_id='ALL',
+            department_name='All Departments',
+            page_number=2,
+            chunk_index=0,
+            section_heading='Azure DI Page 2 (legacy.pdf)',
+            content='Body',
+        )
+        db.add_all([kb, ext, chunk])
+        db.commit()
+
+        seed_database(db)
+        db.refresh(kb)
+        db.refresh(ext)
+        db.refresh(chunk)
+
+        assert kb.uploaded_by == 'Kunal Badhwar'
+        assert kb.owner == 'Kunal Badhwar'
+        assert kb.sample_pages_json[0]['heading'] == 'Page 1 (legacy.pdf)'
+        assert ext.pages_json[0]['heading'] == 'Page 2 (legacy.pdf)'
+        assert ext.tables_json[0]['title'] == 'Table 1 (Page 2)'
+        assert chunk.section_heading == 'Page 2 (legacy.pdf)'
+    finally:
+        db.close()

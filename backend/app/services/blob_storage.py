@@ -97,7 +97,10 @@ class BlobStorageService:
         if self.settings.azure_blob_configured:
             container = self._get_azure_container_client()
             blob_client = container.get_blob_client(blob_key)
-            return blob_client.download_blob().readall()
+            try:
+                return blob_client.download_blob().readall()
+            except Exception as exc:
+                raise FileNotFoundError(f'Blob not found or unreadable at {blob_key}: {exc}') from exc
 
         target = self.settings.local_blob_dir / blob_key
         if not target.exists():

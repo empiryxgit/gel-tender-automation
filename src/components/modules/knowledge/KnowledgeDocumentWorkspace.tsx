@@ -712,7 +712,9 @@ export const KnowledgeDocumentWorkspace: React.FC<{
             >
               <div>
                 <strong>Highlighted Reference from Urja Samvaad:</strong> Page {documentPreviewFocus.pageNumber}
-                {documentPreviewFocus.sectionHeading ? ` · ${documentPreviewFocus.sectionHeading}` : ''}
+                {documentPreviewFocus.sectionHeading
+                  ? ` · ${documentPreviewFocus.sectionHeading.replace(/^Azure DI\s+/i, '')}`
+                  : ''}
               </div>
               <button
                 type="button"
@@ -737,7 +739,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
               />
             </div>
             <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              Viewing in Word / PDF / Excel document workspace ({activePages.length} pages)
+              {kbOriginalBuffer ? 'Original uploaded file' : 'Indexed document'} ({activePages.length} pages)
             </span>
           </div>
 
