@@ -27,7 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAppState } from '../../../context/AppStateContext';
-import { downloadBackendDocument, fetchTenderDocExtractionApi } from '../../../services/apiClient';
+import { downloadBackendDocument, fetchBackendDocumentBinary, fetchTenderDocExtractionApi } from '../../../services/apiClient';
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
 import {
   BidderSubmission,
@@ -129,17 +129,25 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
   const [previewExtraction, setPreviewExtraction] = useState<DocumentExtractionResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewOriginalBuffer, setPreviewOriginalBuffer] = useState<ArrayBuffer | null>(null);
+  const [previewOriginalLoading, setPreviewOriginalLoading] = useState(false);
+  const [previewOriginalError, setPreviewOriginalError] = useState<string | null>(null);
   const [previewPageNumber, setPreviewPageNumber] = useState<number>(1);
 
   useEffect(() => {
     if (!previewDoc || !tender || !backendOnline) {
       setPreviewExtraction(null);
       setPreviewError(null);
+      setPreviewOriginalBuffer(null);
+      setPreviewOriginalError(null);
       return;
     }
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
+    setPreviewOriginalLoading(true);
+    setPreviewOriginalError(null);
+
     fetchTenderDocExtractionApi(effectiveUser.id, tender.id, previewDoc.id, previewDoc.currentVersion)
       .then((res) => {
         if (!cancelled) setPreviewExtraction(res);
@@ -150,6 +158,29 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
       .finally(() => {
         if (!cancelled) setPreviewLoading(false);
       });
+
+    fetchBackendDocumentBinary(
+      effectiveUser.id,
+      `/tenders/${encodeURIComponent(tender.id)}/documents/${encodeURIComponent(previewDoc.id)}/download?version=${encodeURIComponent(previewDoc.currentVersion)}`,
+    )
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.isManifestFallback && res.buffer.byteLength > 0) {
+          setPreviewOriginalBuffer(res.buffer);
+        } else {
+          setPreviewOriginalBuffer(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPreviewOriginalBuffer(null);
+          setPreviewOriginalError(err instanceof Error ? err.message : 'Original file unavailable');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewOriginalLoading(false);
+      });
+
     return () => {
       cancelled = true;
     };
@@ -1398,17 +1429,20 @@ export const TenderWorkspacePage: React.FC<{ tenderId: string; initialTab?: stri
               </div>
             )}
 
-            {previewLoading ? (
-              <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Loading document pages &amp; schedules...</div>
-            ) : previewExtraction ? (
+            {(previewLoading && previewOriginalLoading) ? (
+              <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Loading original document &amp; schedules...</div>
+            ) : (previewExtraction || previewOriginalBuffer) ? (
               <DocumentFormatViewer
                 fileName={previewDoc.name}
                 fileFormat={previewDoc.format}
                 referenceLabel={tender.referenceNo}
                 authorityLabel="Gujarat Energy Limited"
                 versionLabel={previewDoc.currentVersion}
-                pages={previewExtraction.pages}
-                tables={previewExtraction.tables}
+                pages={previewExtraction?.pages ?? []}
+                tables={previewExtraction?.tables ?? []}
+                originalFileBuffer={previewOriginalBuffer}
+                originalFileLoading={previewOriginalLoading}
+                originalFileError={previewOriginalError}
                 activePageNumber={previewPageNumber}
                 onChangePage={setPreviewPageNumber}
                 focusedPageNumber={

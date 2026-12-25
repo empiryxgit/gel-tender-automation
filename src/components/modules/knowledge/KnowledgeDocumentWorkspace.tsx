@@ -22,7 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAppState } from '../../../context/AppStateContext';
-import { downloadBackendDocument, fetchKnowledgeExtractionApi } from '../../../services/apiClient';
+import { downloadBackendDocument, fetchBackendDocumentBinary, fetchKnowledgeExtractionApi } from '../../../services/apiClient';
 import { triggerMockFileDownload } from '../../../services/simulationEngine';
 import { ApplicabilityState, DocumentExtractionResult, KnowledgeDocument, KnowledgeVersionEntry, PolicyApplicabilityRule } from '../../../types';
 import { Modal, ToneBadge, getStatusTone } from '../../ui/Badges';
@@ -120,18 +120,26 @@ export const KnowledgeDocumentWorkspace: React.FC<{
   const [retireModalOpen, setRetireModalOpen] = useState(false);
 
   // Preview state + real backend extraction payload
-  const [previewPageIdx, setPreviewPageIdx] = useState(0);
+  const [previewPageNumber, setPreviewPageNumber] = useState(1);
   const [docSearch, setDocSearch] = useState('');
   const [kbExtraction, setKbExtraction] = useState<DocumentExtractionResult | null>(null);
   const [kbExtractionErr, setKbExtractionErr] = useState<string | null>(null);
+  const [kbOriginalBuffer, setKbOriginalBuffer] = useState<ArrayBuffer | null>(null);
+  const [kbOriginalLoading, setKbOriginalLoading] = useState(false);
+  const [kbOriginalErr, setKbOriginalErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!doc || !backendOnline) {
       setKbExtraction(null);
+      setKbOriginalBuffer(null);
+      setKbOriginalErr(null);
       return;
     }
     let cancelled = false;
     setKbExtractionErr(null);
+    setKbOriginalErr(null);
+    setKbOriginalLoading(true);
+
     fetchKnowledgeExtractionApi(effectiveUser.id, doc.id, doc.version)
       .then((res) => {
         if (!cancelled) setKbExtraction(res);
@@ -139,6 +147,29 @@ export const KnowledgeDocumentWorkspace: React.FC<{
       .catch((err) => {
         if (!cancelled) setKbExtractionErr(err instanceof Error ? err.message : 'Extraction unavailable');
       });
+
+    fetchBackendDocumentBinary(
+      effectiveUser.id,
+      `/knowledge/${encodeURIComponent(doc.id)}/download?version=${encodeURIComponent(doc.version)}`,
+    )
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.isManifestFallback && res.buffer.byteLength > 0) {
+          setKbOriginalBuffer(res.buffer);
+        } else {
+          setKbOriginalBuffer(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setKbOriginalBuffer(null);
+          setKbOriginalErr(err instanceof Error ? err.message : 'Original file unavailable');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setKbOriginalLoading(false);
+      });
+
     return () => {
       cancelled = true;
     };
@@ -178,7 +209,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
     const hasFocusForDoc =
       documentPreviewFocus?.targetType === 'kb_doc' && documentPreviewFocus.docId === docId;
     if (!hasFocusForDoc) {
-      setPreviewPageIdx(0);
+      setPreviewPageNumber(1);
     }
   }, [docId]);
 
@@ -190,15 +221,11 @@ export const KnowledgeDocumentWorkspace: React.FC<{
   useEffect(() => {
     if (
       documentPreviewFocus?.targetType === 'kb_doc' &&
-      documentPreviewFocus.docId === docId &&
-      activePages.length > 0
+      documentPreviewFocus.docId === docId
     ) {
-      const targetPage = Math.max(1, documentPreviewFocus.pageNumber || 1);
-      const exactIdx = activePages.findIndex((p) => p.pageNumber === targetPage);
-      const fallbackIdx = Math.min(Math.max(0, targetPage - 1), activePages.length - 1);
-      setPreviewPageIdx(exactIdx >= 0 ? exactIdx : fallbackIdx);
+      setPreviewPageNumber(Math.max(1, documentPreviewFocus.pageNumber || 1));
     }
-  }, [docId, activePages, documentPreviewFocus]);
+  }, [docId, documentPreviewFocus]);
 
   useEffect(() => {
     if (doc) {
@@ -307,9 +334,6 @@ export const KnowledgeDocumentWorkspace: React.FC<{
     });
     if (ok) setEditingApplicability(false);
   };
-
-  const safePageIdx = Math.min(previewPageIdx, Math.max(0, activePages.length - 1));
-  const currentPage = activePages[safePageIdx];
 
   const leftVerObj = doc.versions.find((v) => v.version === compareLeftVer) ?? doc.versions[0];
   const rightVerObj = doc.versions.find((v) => v.version === compareRightVer) ?? doc.versions[0];
@@ -730,7 +754,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                       type="button"
                       className="btn btn-ghost btn-sm"
                       style={{ color: 'var(--gel-blue-dark)', padding: '2px 6px' }}
-                      onClick={() => setPreviewPageIdx(activePages.findIndex((sp) => sp.pageNumber === p.pageNumber))}
+                      onClick={() => setPreviewPageNumber(p.pageNumber)}
                     >
                       Page {p.pageNumber}
                     </button>
@@ -741,7 +765,7 @@ export const KnowledgeDocumentWorkspace: React.FC<{
           )}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
-            {/* Main Word / PDF / Excel Format Viewer */}
+            {/* Main Original PDF / Word / Excel Document Viewer */}
             <div style={{ flex: '1 1 560px', minWidth: 0 }}>
               <DocumentFormatViewer
                 fileName={doc.fileName}
@@ -751,11 +775,11 @@ export const KnowledgeDocumentWorkspace: React.FC<{
                 versionLabel={doc.version}
                 pages={activePages}
                 tables={kbExtraction?.tables ?? []}
-                activePageNumber={currentPage?.pageNumber}
-                onChangePage={(pageNum) => {
-                  const idx = activePages.findIndex((p) => p.pageNumber === pageNum);
-                  if (idx >= 0) setPreviewPageIdx(idx);
-                }}
+                originalFileBuffer={kbOriginalBuffer}
+                originalFileLoading={kbOriginalLoading}
+                originalFileError={kbOriginalErr}
+                activePageNumber={previewPageNumber}
+                onChangePage={setPreviewPageNumber}
                 focusedPageNumber={
                   documentPreviewFocus?.targetType === 'kb_doc' && documentPreviewFocus.docId === doc.id
                     ? documentPreviewFocus.pageNumber

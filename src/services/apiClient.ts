@@ -312,6 +312,26 @@ export async function fetchKnowledgeExtractionApi(
   );
 }
 
+export async function fetchBackendDocumentBinary(
+  userId: string,
+  path: string,
+): Promise<{ buffer: ArrayBuffer; contentType: string; isManifestFallback: boolean; fileName: string }> {
+  const headers = new Headers();
+  headers.set('X-User-Id', userId);
+  const res = await fetch(`${API_BASE}${path}`, { headers });
+  if (!res.ok) {
+    throw new Error(`Unable to load original document (${res.status})`);
+  }
+  const contentType = res.headers.get('content-type') ?? '';
+  const disp = res.headers.get('content-disposition') ?? '';
+  const fnMatch = disp.match(/filename="?([^"]+)"?/i);
+  const fileName = fnMatch?.[1] ?? '';
+  const buffer = await res.arrayBuffer();
+  const isManifestFallback =
+    contentType.toLowerCase().startsWith('text/plain') || fileName.toLowerCase().endsWith('.manifest.txt');
+  return { buffer, contentType, isManifestFallback, fileName };
+}
+
 export async function downloadBackendDocument(userId: string, path: string, fallbackName: string): Promise<void> {
   const headers = new Headers();
   headers.set('X-User-Id', userId);
